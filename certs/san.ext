@@ -1,0 +1,2 @@
+[SAN]
+subjectAltName=DNS:localhost,DNS:keycloak,IP:127.0.0.1

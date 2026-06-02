@@ -1,0 +1,20 @@
+# Credentials — NEVER commit
+.env
+
+# TLS private keys
+certs/*.key
+certs/*.csr
+certs/*.srl
+
+# Compiled Python
+scripts/__pycache__/
+*.pyc
+
+# Logs
+logs/
+
+# PostgreSQL data
+data/pgdata/
+
+# Audit reports (contain PII)
+data/reports/
