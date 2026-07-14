@@ -70,18 +70,18 @@ python3 scripts/kc_db_ingest.py
 ┌─────────────────────────────────────────────────────┐
 │                   RHEL 10 Host (Hyper-V)            │
 │                                                     │
-│  ┌─────────────────┐     ┌─────────────────────┐   │
-│  │   Keycloak      │     │    PostgreSQL 16     │   │
-│  │   26.2.4        │────►│    keycloak DB       │   │
-│  │   HTTPS :8443   │     │    iam_audit schema  │   │
-│  │   Health :9000  │     │    :5432             │   │
-│  └────────┬────────┘     └─────────────────────┘   │
+│  ┌─────────────────┐     ┌─────────────────────┐    │
+│  │   Keycloak      │     │    PostgreSQL 16    │    │
+│  │   26.2.4        │────►│    keycloak DB      │    │
+│  │   HTTPS :8443   │     │    iam_audit schema │    │
+│  │   Health :9000  │     │    :5432            │    │
+│  └────────┬────────┘     └─────────────────────┘    │
 │           │         keycloak-net (Podman bridge)    │
-│  ┌────────▼────────────────────────────────────┐   │
-│  │           Python Automation Layer           │   │
-│  │  kc_provision  kc_audit  kc_deprovision     │   │
-│  │  kc_db_ingest  kc_config                    │   │
-│  └─────────────────────────────────────────────┘   │
+│  ┌────────▼────────────────────────────────────┐    │
+│  │           Python Automation Layer           │    │
+│  │  kc_provision  kc_audit  kc_deprovision     │    │
+│  │  kc_db_ingest  kc_config                    │    │
+│  └─────────────────────────────────────────────┘    │
 │                                                     │
 │  ┌──────────────────────────────────────────────┐   │
 │  │              AUDIT LAYER                     │   │
