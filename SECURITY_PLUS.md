@@ -62,7 +62,7 @@
 
 | Objective | Topic | Lab Evidence |
 |---|---|---|
-| 5.1 | Elements of effective security | COMPLIANCE.md maps 51 controls across 5 frameworks |
+| 5.1 | Elements of effective security | COMPLIANCE.md maps 52 controls across 5 frameworks |
 | 5.2 | Regulations & standards | PCI DSS v4.0, SOX ITGC, ISO 27001, NIST 800-53, CIS RHEL 10 |
 | 5.3 | Audits & assessments | Quarterly access review report (SQL Query 6) |
 | 5.4 | Privacy concepts | PII handling: user attributes scoped to `pci_scope` flag |

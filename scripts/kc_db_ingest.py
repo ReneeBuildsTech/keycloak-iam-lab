@@ -13,13 +13,14 @@ Compliance mapping:
 """
 import os
 import sys
+from pathlib import Path
 import psycopg2
 from datetime import datetime, timezone
 sys.path.insert(0, os.path.dirname(__file__))
 from kc_config import get_admin_client, KC_REALM
 from dotenv import load_dotenv
 
-load_dotenv("/home/user/projects/keycloak-iam-lab/.env")
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 DB_CONFIG = {
     "host": "localhost",

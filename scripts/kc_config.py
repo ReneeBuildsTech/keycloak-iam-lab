@@ -5,13 +5,14 @@ Shared configuration and Keycloak admin client factory.
 All scripts import from here.
 """
 import os
+from pathlib import Path
 import urllib3
 from dotenv import load_dotenv
 from keycloak import KeycloakAdmin, KeycloakOpenIDConnection
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
-load_dotenv(dotenv_path="/home/user/projects/keycloak-iam-lab/.env")
+load_dotenv(dotenv_path=Path(__file__).resolve().parent.parent / ".env")
 
 KC_URL        = os.getenv("KC_URL", "https://localhost:8443")
 KC_REALM      = os.getenv("KC_REALM", "fintech-lab")

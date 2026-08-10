@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-LOGFILE="${HOME}/projects/keycloak-iam-lab/logs/hardening.log"
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+LOGFILE="${REPO_ROOT}/logs/hardening.log"
 mkdir -p "$(dirname "$LOGFILE")"
 
 log() {
@@ -31,7 +32,7 @@ sudo sysctl --system 2>&1 | tail -5
 log "INFO" "Kernel parameters applied"
 
 log "INFO" "Validating TLS..."
-CERT_PATH="${HOME}/projects/keycloak-iam-lab/certs/keycloak.crt"
+CERT_PATH="${REPO_ROOT}/certs/keycloak.crt"
 EXPIRY=$(openssl x509 -in "$CERT_PATH" -noout -enddate | cut -d= -f2)
 EXPIRY_EPOCH=$(date -d "$EXPIRY" +%s)
 NOW_EPOCH=$(date +%s)

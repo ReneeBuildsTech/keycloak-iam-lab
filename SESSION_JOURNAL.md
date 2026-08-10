@@ -115,11 +115,11 @@ Note: Write scripts via Python when VS Code heredoc issues occur.
 
 ## Phase 8: COMPLIANCE.md
 
-51 controls:
+52 controls:
   PCI DSS v4.0    - 16 controls
   SOX ITGC        - 7 controls
   ISO 27001:2022  - 8 controls
-  NIST 800-53 R5  - 14 controls
+  NIST 800-53 R5  - 15 controls
   CIS RHEL 10     - 6 controls
 
 ## Phase 9: SECURITY_PLUS.md (SY0-701)
@@ -203,7 +203,7 @@ Commit History:
   JWT token with role claims         - Complete
   7 SQL compliance queries           - Complete
   Hardening script (CIS RHEL 10)     - Complete
-  COMPLIANCE.md (51 controls)        - Complete
+  COMPLIANCE.md (52 controls)        - Complete
   SECURITY_PLUS.md (SY0-701)         - Complete
   README.md (GitHub landing page)    - Complete
   .env.example (safe template)       - Complete
