@@ -1,0 +1,30 @@
+# Template only — the real Secret (grafana-datasources) is generated from
+# k8s/secrets.env values and applied directly, never committed. See
+# k8s/README.md for the exact command.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: grafana-datasources
+  namespace: keycloak
+type: Opaque
+stringData:
+  datasources.yaml: |
+    apiVersion: 1
+    datasources:
+      - name: Prometheus
+        type: prometheus
+        access: proxy
+        url: http://prometheus.keycloak.svc.cluster.local:9090
+        isDefault: true
+      - name: Keycloak Postgres (rehearsal)
+        type: postgres
+        access: proxy
+        url: postgres.keycloak.svc.cluster.local:5432
+        database: REPLACE_WITH_PG_DB
+        user: REPLACE_WITH_PG_USER
+        secureJsonData:
+          password: "REPLACE_WITH_PG_PASSWORD"
+        jsonData:
+          sslmode: disable
+          postgresVersion: 1600
+          timescaledb: false

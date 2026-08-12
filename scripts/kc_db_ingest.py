@@ -23,8 +23,8 @@ from dotenv import load_dotenv
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 DB_CONFIG = {
-    "host": "localhost",
-    "port": 5432,
+    "host": os.getenv("PG_HOST", "localhost"),
+    "port": int(os.getenv("PG_PORT", "5432")),
     "dbname": os.getenv("PG_DB", "keycloak"),
     "user": os.getenv("PG_USER", "keycloak"),
     "password": os.getenv("PG_PASSWORD"),

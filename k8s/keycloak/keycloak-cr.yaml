@@ -1,0 +1,54 @@
+# Access model for this Wave 1 foundation (Ingress deliberately deferred —
+# see k8s/README.md "Deferred / not in this wave"):
+#   - In-cluster (Jobs/Pods in the `keycloak` namespace): reach this via the
+#     operator-managed Service DNS name, e.g.
+#     https://keycloak-rehearsal-service.keycloak.svc.cluster.local:8443
+#   - From the VM (running kc_provision.py etc. directly): use
+#     `kubectl -n keycloak port-forward svc/keycloak-rehearsal-service 8443:8443`
+#     then point KC_URL at https://localhost:8443 — the existing self-signed
+#     cert's SAN already includes DNS:localhost, so this validates cleanly.
+apiVersion: k8s.keycloak.org/v2alpha1
+kind: Keycloak
+metadata:
+  name: keycloak-rehearsal
+  namespace: keycloak
+spec:
+  instances: 1
+  image: quay.io/keycloak/keycloak:26.2.4
+  startOptimized: false
+  bootstrapAdmin:
+    user:
+      secret: keycloak-admin-credentials
+  db:
+    vendor: postgres
+    host: postgres.keycloak.svc.cluster.local
+    port: 5432
+    database: keycloak
+    usernameSecret:
+      name: postgres-credentials
+      key: POSTGRES_USER
+    passwordSecret:
+      name: postgres-credentials
+      key: POSTGRES_PASSWORD
+  http:
+    tlsSecret: keycloak-tls
+  hostname:
+    hostname: localhost
+    strict: false
+    strictBackchannel: false
+  additionalOptions:
+    - name: metrics-enabled
+      value: "true"
+    - name: event-metrics-user-enabled
+      value: "true"
+    - name: event-metrics-user-events
+      value: "login,logout,register,update_credential,remove_credential,custom_required_action"
+    - name: event-metrics-user-tags
+      value: "realm,idp,clientId"
+  resources:
+    requests:
+      cpu: 250m
+      memory: 768Mi
+    limits:
+      cpu: "1"
+      memory: 1200Mi

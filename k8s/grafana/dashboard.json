@@ -1,0 +1,75 @@
+{
+  "title": "Keycloak IAM — Wave 1 Foundation",
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": { "from": "now-6h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Auth Failures (login errors, 5m rate)",
+      "description": "Source: Prometheus, scraping Keycloak's built-in /metrics. keycloak_user_events_total{event=\"login\"} with a non-empty error label = failed login attempt.",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "Prometheus" },
+          "expr": "sum(increase(keycloak_user_events_total{event=\"login\", error!=\"\"}[5m])) by (realm, error)",
+          "legendFormat": "{{realm}} — {{error}}"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] }
+    },
+    {
+      "id": 2,
+      "title": "TOTP Enrollment Progress",
+      "description": "Source: Postgres (Keycloak's own DB — user_entity + credential tables), queried live. Not a Prometheus metric — Keycloak doesn't expose enrollment-state gauges via /metrics; this is a point-in-time state, not a counter, so a direct DB read is the accurate source.",
+      "type": "gauge",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "datasource": { "type": "postgres", "uid": "Keycloak Postgres (rehearsal)" },
+      "targets": [
+        {
+          "datasource": { "type": "postgres", "uid": "Keycloak Postgres (rehearsal)" },
+          "format": "table",
+          "rawSql": "SELECT round(100.0 * count(*) FILTER (WHERE c.type = 'otp') / GREATEST(count(*), 1), 1) AS pct_enrolled FROM user_entity ue LEFT JOIN credential c ON c.user_id = ue.id AND c.type = 'otp' WHERE ue.username != 'admin' AND ue.service_account_client_link IS NULL;",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 100,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "orange", "value": 50 },
+              { "color": "green", "value": 100 }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 3,
+      "title": "Admin Actions (recent)",
+      "description": "Source: Postgres (Keycloak's own DB — admin_event_entity table, populated when adminEventsEnabled=true on the realm). Keycloak does not expose admin events via Prometheus — user-event metrics only — so this panel reads the same table the Admin Console's own event log reads from.",
+      "type": "table",
+      "gridPos": { "h": 10, "w": 24, "x": 0, "y": 16 },
+      "datasource": { "type": "postgres", "uid": "Keycloak Postgres (rehearsal)" },
+      "targets": [
+        {
+          "datasource": { "type": "postgres", "uid": "Keycloak Postgres (rehearsal)" },
+          "format": "table",
+          "rawSql": "SELECT to_timestamp(admin_event_time / 1000) AS time, operation_type, resource_type, resource_path, auth_user_id FROM admin_event_entity ORDER BY admin_event_time DESC LIMIT 50;",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": { "defaults": {}, "overrides": [] }
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+# Static scrape target rather than kubernetes_sd_configs — this is a
+# single Keycloak instance, so K8s service-discovery RBAC + relabeling is
+# more machinery than the Wave 1 foundation needs. Revisit if/when there
+# are multiple Keycloak instances to discover.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-config
+  namespace: keycloak
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 15s
+    scrape_configs:
+      - job_name: keycloak
+        metrics_path: /metrics
+        scheme: https
+        tls_config:
+          insecure_skip_verify: true
+        static_configs:
+          - targets:
+              - keycloak-rehearsal-service.keycloak.svc.cluster.local:9000
+            labels:
+              instance: keycloak-rehearsal
