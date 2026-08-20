@@ -783,6 +783,237 @@ file in the first place (they're consumed via `--from-literal` in
 direct `kubectl create secret` commands, not `envsubst`), so nothing
 there needed the same fix.
 
+## 13. Alertmanager routing via SNS (2026-08-20)
+
+Goal: infra-level alerting (pod crash-loops, Bedrock error spikes,
+job failures) for both keycloak-iam-lab and grc-access-ai, routed
+through Alertmanager to SNS, reusing grc-access-ai's existing SNS
+integration pattern. Investigated before building anything, per
+instruction — findings below shaped several decisions.
+
+### 13.1 Investigation: grc-access-ai's actual SNS pattern
+
+Checked rather than assumed:
+- **Auth**: `certifier/cert_engine.py`'s `boto3.client('sns',
+  region_name=os.getenv('AWS_REGION'))` — no explicit credentials in
+  code, relies on boto3's default credential chain. The actual
+  credentials come from a plain K8s Secret (`grc-aws-credentials`:
+  `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`/`AWS_REGION`), injected
+  via `envFrom.secretRef` into both `dashboard/deployment.yaml` and
+  `certifier/job.yaml`. Explicitly documented in that repo's
+  `k8s/secrets.env.example` as a deliberate choice: no IRSA/Pod
+  Identity available on this single-node, non-EKS cluster.
+- **Existing topic**: `arn:aws:sns:us-east-1:<account-id>:okta-siem-alerts`
+  — turned out to be a pre-existing, shared, cross-project topic (name
+  indicates it originated from a separate Okta/SIEM project), not
+  created fresh for GRC P1. One confirmed email subscription
+  (`[redacted]`), default AWS-managed resource policy
+  (same-account principals). Confirmed via `aws sts get-caller-identity`
+  (account `<account-id>`) and `aws sns get-topic-attributes`/
+  `list-subscriptions-by-topic` — read-only AWS CLI calls only; broader
+  IAM enumeration (`iam:ListUsers`) was blocked by the environment's
+  safety classifier, and wasn't needed anyway since the *pattern*
+  (mechanism), not the exact policy JSON, was what needed replicating.
+- **Message pattern**: `sns.publish(TopicArn=..., Subject='[GRC P1] ...',
+  Message='...')` — simple Subject/Message publish, bracketed
+  project-tag prefix. Mirrored in Alertmanager's own `sns_configs`
+  Subject template below.
+
+### 13.2 Investigation: Alertmanager/PrometheusRule status
+
+Confirmed absent everywhere before building anything: `kubectl get crd`
+showed no `PrometheusRule`/`Alertmanager` CRDs installed in this
+cluster at all — no Prometheus Operator. Both existing Prometheus
+instances (this repo's and grc-access-ai's) are hand-rolled
+Deployments with a static ConfigMap and no `alerting:` block. A literal
+`PrometheusRule` CRD would be inert without the Operator's reconciler
+watching it.
+
+### 13.3 Architecture decisions, confirmed with the user before building
+
+Three real forks, each resolved before writing manifests:
+
+1. **Rule format: plain Prometheus rule files, not PrometheusRule
+   CRDs.** Installing the Operator would mean migrating both existing
+   hand-rolled Prometheus Deployments to Operator-managed CRs — a real
+   Wave 1 architecture change, not just an addition — on a node already
+   at 66% memory utilization (`kubectl describe node` at the time).
+   Functionally identical alerting behavior either way.
+2. **New dedicated SNS topic, not the shared `okta-siem-alerts` one.**
+   Created `arn:aws:sns:us-east-1:<account-id>:wave2-infra-alerts` via
+   `aws sns create-topic`, subscribed `[redacted]` via `aws
+   sns subscribe` (pending confirmation until the user clicked the
+   email link — confirmed done before the live test in §13.6).
+3. **Single shared Alertmanager instance** (this repo's `keycloak`
+   namespace), not one per namespace — both Prometheus instances point
+   `alerting.alertmanagers` at it cross-namespace. Matches "one
+   consistent alerting path" literally and avoids a second redundant
+   pod on the memory-constrained node.
+
+### 13.4 AWS credential for Alertmanager — handled as a real, separate credential-handoff step
+
+Alertmanager needs its own AWS credential to actually call
+`sns:Publish`. Given a read-only IAM call had already been blocked by
+the safety classifier, and this is real AWS account state (not a lab
+sandbox), asked the user rather than attempting to create IAM
+credentials autonomously. User created a new IAM user scoped to
+`sns:Publish` on just `wave2-infra-alerts` and provided the key pair via
+a temp file on the host (`~/.alertmanager_aws_creds_tmp`, same handoff
+pattern as the Jenkins API token earlier in Wave 2) — read directly into
+`kubectl create secret generic alertmanager-aws-credentials`, never
+echoed/logged, file deleted immediately after creation. `secrets.env.example`
+updated with the placeholder pattern for reproducibility.
+
+### 13.5 Built
+
+- **`k8s/kube-state-metrics/deployment.yaml`** (new, shared, cluster-wide):
+  needed because neither Prometheus instance had any source for pod/job
+  *status* metrics (`kube_pod_container_status_waiting_reason`,
+  `kube_job_status_failed`) — both only scrape their own app's
+  `/metrics`, which is application metrics, not Kubernetes object
+  status. Scoped RBAC to just `pods`/`jobs` `list`/`watch` (not
+  kube-state-metrics' full default resource set) via `--resources=pods,jobs`,
+  consistent with this project's least-privilege pattern elsewhere.
+  Verified live: `kube_job_status_failed` and
+  `kube_pod_container_status_waiting_reason` both present at
+  `kube-state-metrics.keycloak.svc.cluster.local:8080/metrics` after
+  deploy, not just assumed from the image's docs.
+- **`k8s/prometheus/rules-configmap.yaml`**: `PodCrashLooping`
+  (`kube_pod_container_status_waiting_reason{reason="CrashLoopBackOff"}
+  == 1` for 2m). grc-access-ai's equivalent file adds `JobFailed` and
+  `BedrockErrorSpike` (GRC-P1-specific, see that repo's build log).
+- **`k8s/prometheus/configmap.yaml`**: added `rule_files`, `alerting.
+  alertmanagers` (pointed at the shared instance), and a new
+  `kube-state-metrics` scrape job with `metric_relabel_configs` keeping
+  only `namespace="keycloak"` series — both Prometheus instances scrape
+  the same cluster-wide kube-state-metrics but each only keeps its own
+  namespace's data, so `PodCrashLooping` only ever evaluates against
+  its own pods even though the underlying exporter is cluster-wide.
+  Verified live via PromQL (`kube_job_status_failed` returned zero rows
+  here vs `["grc-p1"]` only on the other side, confirmed via direct
+  query in §13.7-adjacent testing, not assumed from the relabel config
+  text).
+- **`k8s/alertmanager/`** (new): `configmap.yaml` (`sns_configs`
+  receiver, `sigv4.region` set but `access_key`/`secret_key` deliberately
+  omitted so the AWS SDK's default credential chain picks up the env
+  vars from `alertmanager-aws-credentials` — same mechanism
+  grc-access-ai's own boto3 client already relies on), `deployment.yaml`
+  (`docker.io/prom/alertmanager:v0.28.1`, pinned to a real current
+  version like the rest of this project's images), `network-policy.yaml`
+  (scoped to just the Alertmanager pod — ingress from both Prometheus
+  pods on 9093, egress to AWS on 443 + cluster DNS — same "named pods,
+  not namespace-wide" pattern as the earlier Wave 2 NetworkPolicy work,
+  since this pod now holds a real AWS credential).
+
+Applied and verified before moving to the live test: Alertmanager's own
+`/api/v2/status` showed the SNS receiver config loaded correctly
+(topic ARN, region, Subject/Message templates all as written — not just
+"pod is Running"), and both Prometheus instances' `/api/v1/alertmanagers`
+showed the shared instance as an active target, confirming the
+NetworkPolicy's cross-namespace ingress rule actually works for
+grc-p1's Prometheus, not just in theory.
+
+### 13.6 A separate, real bug found and fixed along the way: RollingUpdate deadlock
+
+Hit this live rolling out the `configmap.yaml` change above — worth
+documenting on its own, since it's unrelated to alerting specifically
+and would have bitten any future config/image change to either
+Prometheus Deployment.
+
+**Symptom**: after `kubectl apply` + `kubectl rollout restart`, the new
+Prometheus pod went `CrashLoopBackOff` with `opening storage failed:
+lock DB directory: resource temporarily unavailable`, while the *old*
+pod stayed `Running` indefinitely.
+
+**Root cause**: both Deployments use the default `RollingUpdate`
+strategy. At `replicas: 1`, `maxUnavailable: 25%` rounds down to `0`,
+so Kubernetes refuses to kill the old pod until the new one reports
+`Ready`. But the new pod can never become `Ready`, because
+Prometheus's TSDB takes an exclusive lock on its data directory, which
+the old, still-running pod was still holding — a structural deadlock
+for any single-replica Deployment backed by a PVC that only one
+process can open at a time. Not specific to this Wave 2 change; it was
+latent since Wave 1 and would trigger on any future edit that touches
+the Prometheus Deployment or its config.
+
+**Fix**: manually broke the immediate deadlock (`kubectl scale rs
+<old-replicaset> --replicas=0`, forcing the old pod to release the
+lock), then added `strategy: {type: Recreate}` to both this repo's and
+grc-access-ai's `k8s/prometheus/deployment.yaml` so future changes kill
+the old pod first instead of racing it against the new one. Verified
+the fix works, not just assumed: grc-access-ai's Prometheus rolled out
+cleanly on the very next config change with no manual intervention
+needed.
+
+### 13.7 Live test: real crash-loop, real alert, real SNS delivery
+
+Per instruction, tested with an actual fired alert, not a dry run.
+Created a throwaway pod deliberately designed to fail
+(`docker.io/library/busybox:1.36`, `command: exit 1`), in **grc-p1**
+specifically — this exercises the full cross-repo path end-to-end
+(grc-p1's Prometheus → this repo's shared Alertmanager → SNS), a more
+complete test of the "single shared instance" decision than testing
+only within this repo's own namespace would have been.
+
+Timeline (for reproducing this for a later recording, per instruction):
+1. Applied the test pod. Restart count climbed immediately;
+   `CrashLoopBackOff` state confirmed via `kubectl describe pod`
+   within ~3 minutes (`Waiting: CrashLoopBackOff`, 4+ restarts).
+2. First check of `kube_pod_container_status_waiting_reason` in
+   kube-state-metrics' raw `/metrics` output came back **absent** for
+   the test pod — not a bug, just the crash-loop backoff window still
+   being short (10s/20s/40s/80s exponential backoff) at that point, so
+   kube-state-metrics' scrape sometimes caught the container mid-brief-
+   `Running` between crashes rather than `Waiting`. Confirmed via
+   `kube_pod_status_phase{phase="Running"} 1` at that exact moment.
+   Waited for the backoff window to widen (the interval that actually
+   matters for reliably tripping the `for: 2m` rule condition), rather
+   than guessing false-negative.
+3. `kube_pod_container_status_waiting_reason{reason="CrashLoopBackOff"}
+   == 1` for `wave2-alert-test-crashloop` confirmed present and stable
+   at `19:22:59Z` (`kube-state-metrics` `/metrics`, direct check).
+   grc-p1's Prometheus rule flipped to `pending` at the same timestamp
+   (`activeAt: 2026-08-20T19:22:59Z` via `/api/v1/rules`).
+4. Rule flipped `pending` → **`firing`** at `19:25:07Z` (confirmed via
+   a background poll loop against `/api/v1/rules`, not a fixed sleep —
+   the exact `for: 2m` window plus one evaluation cycle).
+5. Alertmanager's `/api/v2/alerts` confirmed the alert arrived,
+   `startsAt: 2026-08-20T19:24:59.230Z`, routed to receiver
+   `sns-infra-alerts` — the full path from Prometheus rule to
+   Alertmanager receiver worked exactly as configured, cross-namespace.
+6. Alertmanager's own logs showed **no errors** in the
+   `group_wait: 30s` window after the alert started (Alertmanager only
+   logs notification failures at default log level, not successes —
+   silence here is consistent with success but isn't proof on its own,
+   so cross-checked independently):
+   ```
+   aws cloudwatch get-metric-statistics --namespace AWS/SNS \
+     --metric-name NumberOfMessagesPublished \
+     --dimensions Name=TopicName,Value=wave2-infra-alerts ...
+   → Sum: 1.0, Timestamp: 2026-08-20T15:25:00-04:00 (19:25:00Z)
+   ```
+   Matches the alert's firing time exactly. Also checked
+   `NumberOfNotificationsDelivered` (**1.0**) and
+   `NumberOfNotificationsFailed` (**0.0**) for the same window —
+   **definitive, AWS-side confirmation** that Alertmanager published
+   the message and SNS delivered it to the confirmed email subscription
+   (`[redacted]`), not an inference from "no errors seen."
+7. Test pod deleted (`kubectl delete pod wave2-alert-test-crashloop -n
+   grc-p1`) and confirmed no `CrashLoopBackOff` series remained in
+   kube-state-metrics afterward — clean teardown, nothing left running.
+   The rule API briefly still showed `firing` immediately after
+   deletion (evaluation-interval lag catching up to the now-gone
+   series, not a real re-fire) — expected, self-resolves within one
+   more evaluation tick, not chased further since the underlying data
+   was already confirmed gone.
+
+**Result: real, end-to-end confirmed.** A genuinely triggered
+Kubernetes condition (not a synthetic Alertmanager test alert) flowed
+through the full pipeline — kube-state-metrics → Prometheus rule
+evaluation → Alertmanager routing → SNS publish → email delivery —
+with independent AWS-side proof at the final step, not just "the
+pieces all look wired up correctly."
+
 ## Open items for next session
 
 1. ~~Add `docker-buildx-plugin` to `jenkins/Dockerfile`~~ — done this

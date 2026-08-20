@@ -46,7 +46,20 @@ kubectl apply -f https://raw.githubusercontent.com/keycloak/keycloak-k8s-resourc
 kubectl apply -f k8s/keycloak/keycloak-cr.yaml
 
 # 4. Prometheus + Grafana
-kubectl apply -f k8s/prometheus/configmap.yaml -f k8s/prometheus/deployment.yaml
+# Wave 2: kube-state-metrics and Alertmanager are shared cluster-wide
+# infra (also scraped/used by grc-access-ai's Prometheus cross-namespace)
+# — deploy before Prometheus itself so its alerting/rule_files config has
+# somewhere real to point at from first boot. See k8s/kube-state-metrics/,
+# k8s/alertmanager/, and the Wave 2 build log for why these live here and
+# not duplicated per-namespace.
+kubectl apply -f k8s/kube-state-metrics/deployment.yaml
+kubectl create secret generic alertmanager-aws-credentials -n keycloak \
+  --from-literal=AWS_ACCESS_KEY_ID="$AWS_ACCESS_KEY_ID" \
+  --from-literal=AWS_SECRET_ACCESS_KEY="$AWS_SECRET_ACCESS_KEY" \
+  --from-literal=AWS_REGION="$AWS_REGION"
+kubectl apply -f k8s/alertmanager/configmap.yaml -f k8s/alertmanager/deployment.yaml -f k8s/alertmanager/network-policy.yaml
+
+kubectl apply -f k8s/prometheus/configmap.yaml -f k8s/prometheus/rules-configmap.yaml -f k8s/prometheus/deployment.yaml
 kubectl create configmap kc-scripts --from-file=scripts/ -n keycloak   # used by the toolbox pod
 
 # Wave 2: Grafana's SQL datasource uses a scoped, read-only role

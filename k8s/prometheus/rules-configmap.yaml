@@ -1,0 +1,35 @@
+# Wave 2: infra-level alert rules, plain Prometheus rule-file format
+# (not a PrometheusRule CRD — this cluster has no Prometheus Operator
+# installed, confirmed via `kubectl get crd` before building anything;
+# installing one just for this would mean migrating both existing
+# hand-rolled Prometheus Deployments to Operator-managed CRs, more
+# architecture change than this task's memory-constrained node has
+# headroom for. Functionally identical alerting behavior either way —
+# see the Wave 2 build log for the full investigation).
+#
+# PodCrashLooping relies on kube_pod_container_status_waiting_reason,
+# which only kube-state-metrics exposes (see
+# k8s/kube-state-metrics/deployment.yaml) — neither this repo's nor
+# grc-access-ai's app-level /metrics endpoint has anything equivalent.
+# The scrape job in configmap.yaml keeps only this namespace's series
+# via metric_relabel_configs, so this rule only ever evaluates against
+# keycloak namespace pods even though kube-state-metrics itself is
+# cluster-wide.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-rules
+  namespace: keycloak
+data:
+  infra-alerts.yml: |
+    groups:
+      - name: infra-alerts
+        rules:
+          - alert: PodCrashLooping
+            expr: kube_pod_container_status_waiting_reason{reason="CrashLoopBackOff", namespace="keycloak"} == 1
+            for: 2m
+            labels:
+              severity: critical
+            annotations:
+              summary: "Pod {{ $labels.namespace }}/{{ $labels.pod }} is crash-looping"
+              description: "Container {{ $labels.container }} in {{ $labels.namespace }}/{{ $labels.pod }} has been in CrashLoopBackOff for more than 2 minutes."

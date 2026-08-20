@@ -1,0 +1,65 @@
+# Wave 2: shared Alertmanager. AWS credentials come from
+# alertmanager-aws-credentials (a plain access-key Secret, same pattern
+# as grc-access-ai's grc-aws-credentials — see k8s/secrets.env.example
+# for the template and the Wave 2 build log for why this pattern was
+# chosen). No PersistentVolumeClaim: Alertmanager's local state
+# (silences, notification dedup) is disposable for this lab — losing it
+# on a restart just means a already-fired alert could re-notify once,
+# not a correctness issue worth a volume for.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alertmanager
+  namespace: keycloak
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: alertmanager
+  template:
+    metadata:
+      labels:
+        app: alertmanager
+    spec:
+      containers:
+        - name: alertmanager
+          image: docker.io/prom/alertmanager:v0.28.1
+          args:
+            - --config.file=/etc/alertmanager/alertmanager.yml
+            - --storage.path=/alertmanager
+          envFrom:
+            - secretRef:
+                name: alertmanager-aws-credentials
+          ports:
+            - containerPort: 9093
+          volumeMounts:
+            - name: config
+              mountPath: /etc/alertmanager
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
+          readinessProbe:
+            httpGet:
+              path: /-/ready
+              port: 9093
+            initialDelaySeconds: 5
+      volumes:
+        - name: config
+          configMap:
+            name: alertmanager-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alertmanager
+  namespace: keycloak
+spec:
+  selector:
+    app: alertmanager
+  ports:
+    - port: 9093
+      targetPort: 9093
