@@ -141,3 +141,19 @@ Grafana).
   `iam_audit`. If `iam_audit` is meant to carry over to the K8s
   deployment, it needs a real migration file — currently there's nothing
   to apply.
+- **Found 2026-08-18, still open as of 2026-08-20:** Traefik's backend
+  connection to Keycloak fails TLS verification —
+  `tls: failed to verify certificate: x509: certificate is valid for
+  127.0.0.1, not 10.42.0.2` (Traefik's own logs; the pod IP will differ
+  on reschedule). The `keycloak-tls` Secret's cert SAN covers
+  `localhost`/`127.0.0.1` but not the pod IP Traefik actually connects
+  to, so any request through the real ingress path
+  (`https://localhost/...` → Traefik → `keycloak-rehearsal-service:8443`)
+  gets a `500` even though the network path itself is fine (see Wave 2
+  NetworkPolicy build log, `docs/WAVE2_BUILD_LOG.md` §10.3 — confirmed
+  the TLS handshake completes and Traefik returns its own error body,
+  not a connection failure). Pre-existing, unrelated to the Wave 2
+  NetworkPolicy work that surfaced it during testing. Needs a real fix —
+  reissue the cert with a SAN Traefik can actually validate against
+  (Service DNS name or a wildcard), or terminate TLS differently at
+  Traefik — before it's relied on for a recorded demo.

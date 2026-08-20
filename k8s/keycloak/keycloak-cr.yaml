@@ -52,3 +52,48 @@ spec:
     limits:
       cpu: "1"
       memory: 1200Mi
+  # Wave 2 hardening: the operator auto-generates and owns a NetworkPolicy
+  # (keycloak-rehearsal-network-policy) for this CR — confirmed live via
+  # its ownerReferences and javaoperatorsdk.io/previous annotation, both
+  # markers of a JOSDK-managed dependent resource that gets reconciled back
+  # to its computed desired state. Hand-editing that NetworkPolicy directly
+  # would be reverted on the next reconcile; spec.networkPolicy below is
+  # the CRD's own supported customization point instead (confirmed via
+  # `kubectl explain keycloaks.spec.networkPolicy` — a real, documented
+  # field, not a workaround).
+  #
+  # Before this change, both `https` (8443) and `management` (9000) had no
+  # `from` restriction in the generated policy, i.e. open to any source in
+  # the cluster (confirmed live: `kubectl get networkpolicy
+  # keycloak-rehearsal-network-policy -o yaml` showed bare `ports:` entries
+  # with no `from:` on both rules). Scoped here to the actual selectors
+  # confirmed against the live cluster, not assumed:
+  #   - https (8443): Traefik's Deployment selector in kube-system
+  #     (`kubectl get deploy traefik -n kube-system -o
+  #     jsonpath='{.spec.selector.matchLabels}'`) — ingress is stable now
+  #     (keycloak-rehearsal-ingress already routes here), no longer
+  #     deferred pending finalization.
+  #   - management (9000, health+metrics in Keycloak 26+): this
+  #     namespace's own Prometheus pod (`app: prometheus`, confirmed via
+  #     `kubectl get pods -n keycloak --show-labels`) — no namespaceSelector
+  #     needed since Prometheus runs in this same `keycloak` namespace.
+  #
+  # The operator's CR schema only covers Ingress (`enabled`/`http`/
+  # `https`/`management`) — there's no Egress equivalent. Keycloak's own
+  # egress (to Postgres + cluster DNS) is default-denied separately via
+  # network-policy.yaml, a hand-written policy scoped to Egress only so it
+  # doesn't fight this CR-managed Ingress policy.
+  networkPolicy:
+    enabled: true
+    https:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: kube-system
+        podSelector:
+          matchLabels:
+            app.kubernetes.io/name: traefik
+            app.kubernetes.io/instance: traefik-kube-system
+    management:
+      - podSelector:
+          matchLabels:
+            app: prometheus
