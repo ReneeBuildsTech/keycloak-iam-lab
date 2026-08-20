@@ -543,6 +543,246 @@ mount open) — no Postgres image anywhere in that repo. Logged as
 confirmed-N/A in that repo's own Wave 2 build log rather than silently
 skipped.
 
+## 12. Scoped read-only Postgres role for Grafana (2026-08-20)
+
+Goal: stop Grafana's SQL datasource from authenticating as the same
+shared credential Keycloak itself uses, and replace it with a role
+scoped to exactly what the dashboard panels query.
+
+### 12.1 Confirmed current auth — worse than "shared," actually superuser
+
+Checked rather than assumed: the live `grafana-datasources` Secret's
+Postgres block used `user: keycloak` — literally the same username as
+`postgres-credentials`' `POSTGRES_USER`, the role Keycloak itself
+connects as. Checked what that role can actually do, not just its name:
+
+```
+SELECT rolname, rolsuper, rolcreaterole, rolcreatedb FROM pg_roles WHERE rolname='keycloak';
+ rolname  | rolsuper | rolcreaterole | rolcreatedb
+----------+----------+---------------+-------------
+ keycloak | t        | t             | t
+```
+
+Full superuser, `CREATEROLE`, `CREATEDB` — the default bootstrap
+privilege set the official `postgres` image grants to whatever
+`POSTGRES_USER` names. Grafana had been holding a credential that could
+drop the entire database, not just over-broad read access.
+
+### 12.2 Exact tables — read from the real panel queries, not guessed
+
+`k8s/grafana/dashboard.json` has 3 panels total; only 2 use the Postgres
+datasource (the third, Auth Failures, is Prometheus-only):
+
+| Panel | Table(s) queried |
+|---|---|
+| TOTP Enrollment Progress | `public.user_entity`, `public.credential` |
+| Admin Actions (recent) | `public.admin_event_entity` |
+
+All three tables confirmed to live in the `public` schema of the
+`keycloak` database (`\dt`), owned by the `keycloak` role.
+
+### 12.3 New role — exact grants
+
+```sql
+CREATE ROLE grafana_readonly WITH LOGIN PASSWORD '<generated, 30 chars>';
+GRANT CONNECT ON DATABASE keycloak TO grafana_readonly;
+GRANT USAGE ON SCHEMA public TO grafana_readonly;
+GRANT SELECT ON public.user_entity, public.credential, public.admin_event_entity TO grafana_readonly;
+```
+
+Deliberately **not** `GRANT SELECT ON ALL TABLES IN SCHEMA public` and
+**not** `ALTER DEFAULT PRIVILEGES` — scoped to exactly the 3 tables
+today's panels use, per the task's instruction not to grant blanket read
+unless the panels genuinely span everything (they don't). Committed as
+`k8s/postgres/grafana-readonly-role.sql` for reproducibility, with a
+`REPLACE_WITH_PG_GRAFANA_PASSWORD` placeholder matching this repo's
+existing convention (`k8s/grafana/datasources.yaml.example`).
+
+Confirmed the role itself, not just the grants: `rolsuper=f,
+rolcreaterole=f, rolcreatedb=f, rolcanlogin=t` — no privileges beyond
+what was explicitly granted.
+
+### 12.4 Applied — Secret updated, Grafana restarted
+
+`grafana-datasources` Secret's Postgres block updated: `user:
+grafana_readonly`, new password. Grafana only reads its provisioning
+files at startup, so `kubectl rollout restart deployment grafana` was
+needed for the new credential to take effect (same reasoning as the
+oauth2-proxy restart in §NetworkPolicy work — an already-running pod
+doesn't pick up a changed mounted Secret's meaning on its own).
+
+Templates updated for future reproducibility, not just the live
+cluster: `k8s/grafana/datasources.yaml.example` (`user`/`password`
+placeholders renamed to `REPLACE_WITH_PG_GRAFANA_USER`/`_PASSWORD`),
+`k8s/secrets.env.example` (new `PG_GRAFANA_USER`/`PG_GRAFANA_PASSWORD`
+pair), and `k8s/README.md`'s reproduction steps (new role-creation
+command inserted before the datasource Secret is applied).
+
+**Found while touching this, not fixed (out of scope for today):** the
+existing "fill in PG_* first" `envsubst` step in `k8s/README.md` doesn't
+actually work — `datasources.yaml.example`'s `REPLACE_WITH_*`
+placeholders are plain text, not `$VAR`/`${VAR}` syntax, so `envsubst`
+silently leaves them untouched. Predates this change. Flagged inline in
+the README rather than fixed, since fixing the substitution mechanism
+project-wide is a separate, slightly bigger decision (touches the
+existing `PG_USER`/`PG_PASSWORD`/`PG_DB` placeholders too) than this
+task's scope. The new role-creation step added this session uses a
+working `sed` substitution instead, so at least that part is genuinely
+reproducible as written.
+
+### 12.5 Tested — positive and negative, both through real connections
+
+**Positive, direct (before touching Grafana):** connected as
+`grafana_readonly` over TCP (`psql -h localhost`, matching how Grafana
+actually connects — not a local trust-auth shortcut) and ran both
+panels' exact `rawSql` queries. Both returned real data matching what
+the shared-credential connection returned earlier (TOTP: `0.0`; Admin
+Actions: real rows).
+
+**Positive, end-to-end through Grafana itself (the test that actually
+matters):**
+- `GET /api/datasources` → confirmed the live datasource's `user` field
+  now reads `grafana_readonly`.
+- `GET /api/datasources/uid/.../health` → `{"status":"OK","message":
+  "Database Connection OK"}` (one earlier attempt returned "Unable to
+  load datasource metadata" — the pod was still warming up seconds
+  after the rollout restart; retried and it was consistently healthy
+  afterward, not a real failure).
+- `POST /api/ds/query` with each panel's exact `rawSql`, through
+  Grafana's own query API (not a direct DB connection) — both returned
+  `status: 200` with real data: TOTP panel's `pct_enrolled: 0`, Admin
+  Actions panel's 19 rows with the expected fields. This is the actual
+  rendering path Grafana's dashboard UI uses, not a proxy for it.
+
+**Negative — proved restriction, not just declared it, connected as
+`grafana_readonly` directly:**
+```
+UPDATE user_entity SET username = 'pwned' WHERE username = 'admin';
+→ ERROR: permission denied for table user_entity
+
+SELECT * FROM realm LIMIT 1;
+→ ERROR: permission denied for table realm
+
+CREATE TABLE grafana_readonly_test (id int);
+→ ERROR: permission denied for schema public
+```
+All three rejected: a write attempt on an in-scope (granted) table, a
+read attempt on an out-of-scope table, and a DDL attempt requiring
+schema-level CREATE. `grafana_readonly` genuinely can only `SELECT` on
+its 3 granted tables — confirmed, not assumed from the `GRANT` syntax
+alone.
+
+### 12.6 Old credential — described, not logged literally
+
+Old: `keycloak` role, the same superuser credential Keycloak's own DB
+connection uses (`postgres-credentials` Secret's `POSTGRES_USER`/
+`POSTGRES_PASSWORD`). Still in place and still used by Keycloak itself
+— out of scope to *restrict*, since Keycloak genuinely needs that level
+of access to its own schema (migrations, etc.). Only Grafana's *use* of
+it was replaced with the new scoped role above. Its password was
+rotated separately — see §12.7 below — as a precaution, not a scope
+change.
+
+**Self-reported handling lapse:** while reading the live
+`grafana-datasources` Secret to preserve its Prometheus block unchanged
+(so only the Postgres block needed editing), the command's output
+included the *old* plaintext password inline
+(`kubectl get secret ... -o jsonpath='...' | base64 -d`, which dumps the
+whole `datasources.yaml` including `secureJsonData.password`). That
+value appeared in this session's tool output. In hindsight the
+Prometheus block should have been reconstructed from the committed
+template instead of read from the live Secret, avoiding the need to
+view the Postgres block at all. The value was not written to any file,
+log, or commit — but it did transit this session's transcript.
+
+### 12.7 Password rotation — the exposed credential, actually rotated (2026-08-20)
+
+Why: the `keycloak` role's password (§12.6) transited this session's
+tool output while inspecting the live Secret. Rotated as a precaution,
+independent of the scoped-role work above.
+
+**Checked who else authenticates as this role before assuming it was
+just Keycloak** — grepped every manifest referencing
+`postgres-credentials` or `PG_USER`/`PG_PASSWORD` directly:
+- `k8s/keycloak/keycloak-cr.yaml` — Keycloak's own DB connection. Live,
+  running, needed a restart.
+- `k8s/keycloak/toolbox-pod.yaml` — also wires `PG_USER`/`PG_PASSWORD`
+  from this Secret (used by `scripts/kc_db_ingest.py`). Currently
+  `Completed`, not running (same stale Wave-1 tool identified in
+  §10.4) — no live pod to restart. Would pick up the new password
+  automatically if ever recreated, since it reads from the Secret at
+  pod start.
+- `k8s/postgres/statefulset.yaml` — sets `POSTGRES_USER`/
+  `POSTGRES_PASSWORD` on the Postgres container itself, but **this is
+  bootstrap-only.** The official `postgres` image only applies those
+  env vars on first-ever `initdb` against an empty data directory —
+  changing the Secret and restarting the already-initialized Postgres
+  pod would **not** actually change the role's real password in the
+  database, it would just make the Secret's value stop matching
+  reality. Confirmed this rather than assuming a Secret-update +
+  restart would be sufficient, which is why the actual rotation
+  mechanism below uses `ALTER ROLE`, not a Postgres pod restart.
+
+**Rotation, in order:**
+1. Generated a new 32-character password.
+2. `ALTER ROLE keycloak WITH PASSWORD '<new>';` run directly against
+   live Postgres (`psql -U keycloak`, local socket, no restart) — this
+   is the actual mechanism that changes what the database accepts.
+3. `postgres-credentials` Secret updated to match, via
+   `kubectl create secret ... --dry-run=client -o yaml | kubectl apply
+   -f -` (reads only the non-secret `POSTGRES_USER`/`POSTGRES_DB`
+   fields from the live Secret to preserve them, never the password —
+   deliberately avoiding the exact mistake from §12.6).
+4. `kubectl rollout restart statefulset keycloak-rehearsal` — the only
+   live consumer. New pod: new UID, `restartCount: 0`,
+   `startTime: 2026-08-20T17:39:15Z`.
+
+**Verified live, same method as the Postgres image-pin work (§11.3),
+not just "pod is Running":** direct `kubectl port-forward` to
+`keycloak-rehearsal-service:8443` (bypassing the unrelated pre-existing
+Traefik TLS SAN issue, §10.3), `GET
+/realms/master/.well-known/openid-configuration` → `HTTP 200` with a
+real issuer URL. Cross-checked Keycloak's own logs post-restart for any
+`error`/`exception`/`password`/`authentication` lines — none. Real
+proof Keycloak is querying Postgres successfully with the rotated
+password, not an assumption from pod readiness alone.
+
+`grafana_readonly` (§12.3) is a separate role with its own independent
+password — unaffected by this rotation, not re-tested.
+
+### 12.8 README `envsubst` fix — the bug found in §12.4, actually fixed
+
+§12.4 found that `k8s/README.md`'s documented `envsubst` step never
+worked, because `k8s/grafana/datasources.yaml.example`'s
+`REPLACE_WITH_*` placeholders were plain text, not `$VAR`/`${VAR}`
+syntax — `envsubst` silently left them untouched. Small and adjacent to
+work already being done in this file, so fixed now rather than left for
+someone else to trip over:
+
+- `k8s/grafana/datasources.yaml.example`: `REPLACE_WITH_PG_DB` →
+  `${PG_DB}`, `REPLACE_WITH_PG_GRAFANA_USER` → `${PG_GRAFANA_USER}`,
+  `REPLACE_WITH_PG_GRAFANA_PASSWORD` → `${PG_GRAFANA_PASSWORD}`.
+- `k8s/postgres/grafana-readonly-role.sql` (new this session, §12.3):
+  same fix applied at birth — `${PG_GRAFANA_PASSWORD}` from the start,
+  rather than introducing the same bug in a brand-new file.
+- `k8s/README.md`: both reproduction steps now use a single, consistent
+  `envsubst` call each (the role-creation step's earlier `sed`
+  workaround from this session removed, no longer needed).
+
+**Verified, not assumed fixed:** ran `envsubst` against both files with
+fake env vars set (`PG_DB=testdb PG_GRAFANA_USER=testuser
+PG_GRAFANA_PASSWORD=testpass`) and confirmed real substitution in the
+output (`database: testdb`, `CREATE ROLE grafana_readonly WITH LOGIN
+PASSWORD 'testpass';`) — not just that the placeholder syntax looks
+right.
+
+Scope note: only the `PG_GRAFANA_*` and `PG_DB` placeholders needed
+fixing for this task's files. `k8s/secrets.env.example`'s original
+`PG_USER`/`PG_PASSWORD` were never placeholders in a templated
+file in the first place (they're consumed via `--from-literal` in
+direct `kubectl create secret` commands, not `envsubst`), so nothing
+there needed the same fix.
+
 ## Open items for next session
 
 1. ~~Add `docker-buildx-plugin` to `jenkins/Dockerfile`~~ — done this
@@ -586,3 +826,18 @@ skipped.
    egress from `grc-p1`, and in-namespace scrape/service traffic for
    Prometheus, Grafana, cert-db, and pushgateway on both sides. Real
    Wave 3 candidate, not a quick follow-up.
+7. ~~Rotate `postgres-credentials`' `PG_PASSWORD`~~ — done (§12.7):
+   `ALTER ROLE keycloak WITH PASSWORD ...` against live Postgres (not
+   just a Secret update + restart, which wouldn't have actually changed
+   anything — confirmed the official image only applies
+   `POSTGRES_PASSWORD` on first-ever init), Secret updated to match,
+   Keycloak restarted and re-verified live via a real OIDC query.
+   `kc-toolbox` also references this Secret but isn't currently running
+   — nothing to restart there, picks up the new value automatically if
+   ever recreated.
+8. ~~`k8s/README.md`'s `envsubst` step doesn't actually substitute
+   anything~~ — fixed (§12.8): real `${VAR}` placeholders in
+   `k8s/grafana/datasources.yaml.example` and
+   `k8s/postgres/grafana-readonly-role.sql`, verified with a live
+   `envsubst` run against fake values, not just assumed correct from
+   the syntax.

@@ -20,10 +20,13 @@ stringData:
         type: postgres
         access: proxy
         url: postgres.keycloak.svc.cluster.local:5432
-        database: REPLACE_WITH_PG_DB
-        user: REPLACE_WITH_PG_USER
+        database: ${PG_DB}
+        # Wave 2: scoped grafana_readonly role, not the shared keycloak
+        # admin user — see k8s/postgres/grafana-readonly-role.sql for the
+        # exact grants (SELECT-only, 3 tables) and why.
+        user: ${PG_GRAFANA_USER}
         secureJsonData:
-          password: "REPLACE_WITH_PG_PASSWORD"
+          password: "${PG_GRAFANA_PASSWORD}"
         jsonData:
           sslmode: disable
           postgresVersion: 1600

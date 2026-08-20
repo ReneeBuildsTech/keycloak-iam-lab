@@ -48,7 +48,15 @@ kubectl apply -f k8s/keycloak/keycloak-cr.yaml
 # 4. Prometheus + Grafana
 kubectl apply -f k8s/prometheus/configmap.yaml -f k8s/prometheus/deployment.yaml
 kubectl create configmap kc-scripts --from-file=scripts/ -n keycloak   # used by the toolbox pod
-envsubst < k8s/grafana/datasources.yaml.example > /tmp/grafana-datasources.yaml   # fill in PG_* first
+
+# Wave 2: Grafana's SQL datasource uses a scoped, read-only role
+# (grafana_readonly), not the shared keycloak admin credential — create
+# it before applying the datasource Secret below. See
+# k8s/postgres/grafana-readonly-role.sql for the exact grants and why.
+kubectl exec -i -n keycloak postgres-0 -- psql -U keycloak -d keycloak -v ON_ERROR_STOP=1 -f - \
+  < <(envsubst < k8s/postgres/grafana-readonly-role.sql)
+
+envsubst < k8s/grafana/datasources.yaml.example > /tmp/grafana-datasources.yaml
 kubectl apply -f /tmp/grafana-datasources.yaml
 kubectl apply -f k8s/grafana/dashboards-configmap.yaml
 kubectl create configmap grafana-dashboards --from-file=dashboard.json=k8s/grafana/dashboard.json -n keycloak
