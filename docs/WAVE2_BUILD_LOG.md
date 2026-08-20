@@ -431,6 +431,118 @@ own "Reproducing this from scratch" — provisioning today runs through
 stale access path as a side effect, not an unresolved gap needing a
 decision — closing it out rather than carrying it forward.
 
+## 11. Postgres image tag pinned to confirmed running version (2026-08-20)
+
+Goal: replace the floating `postgres:16` tag with an exact version tag,
+per the confirmed decision (version tag, not digest). The requirement
+that mattered most here: pin to whatever's actually running, not
+whatever "latest 16.x" happens to be today — those are not guaranteed
+to be the same image.
+
+### 11.1 Confirmed running version — and a real gotcha in how
+
+Old tag in `k8s/postgres/statefulset.yaml`: `docker.io/library/postgres:16`.
+
+`kubectl exec postgres-0 -- postgres --version` →
+`postgres (PostgreSQL) 16.15 (Debian 16.15-1.pgdg13+2)`. Straightforward
+so far — but pinning the manifest to `postgres:16.15` and calling it done
+would have skipped the actual point of this task: confirming that tag,
+*today*, still resolves to the same image already running.
+
+It doesn't, at the top level. `docker-content-digest` for `postgres:16.15`
+on Docker Hub right now is `sha256:e17e860...`; the running pod's cached
+image digest is `sha256:11a9d238...` — different multi-arch index
+digests. Chased this down instead of either (a) assuming they matched
+because the version string matched, or (b) assuming they were
+meaningfully different and giving up on tag-pinning in favor of digest
+pinning (already ruled out by the confirmed decision):
+
+- Pulled the running image's own embedded OCI annotations directly from
+  local containerd (`ctr content get` on the index digest, no registry
+  round-trip needed): `org.opencontainers.image.version: "16.15"`,
+  built `2026-08-13T19:15:55Z`, from `docker-library/postgres` git
+  revision `9d15534...`, based on `debian:trixie-slim`. The amd64/linux
+  platform-manifest digest embedded in that index:
+  `sha256:56f243d2...`.
+- Queried the registry (Docker Hub's v2 API, anonymous pull token) for
+  what `postgres:16.15` resolves to *today* for amd64/linux specifically
+  (not just the top-level index digest): **`sha256:56f243d2...`** — the
+  exact same platform-manifest digest as what's already running.
+- Conclusion: the index-level digest drift is from something else
+  changing in the multi-arch manifest list (most likely an
+  attestation-manifest re-sign, which Docker's official-images pipeline
+  does independently of the actual image content) — not a rebuild of
+  the amd64 image itself. The bytes this node actually runs are
+  unchanged.
+
+### 11.2 Applied and verified at the deepest level available, not assumed from the reasoning above
+
+`k8s/postgres/statefulset.yaml` updated to `docker.io/library/postgres:16.15`
+(comment added explaining the above, so the next person doesn't have to
+redo this investigation). Applied via `kubectl apply`.
+
+A pod recreation **did** happen — new pod UID, `restartCount: 0`, new
+`startTime` — because the image string in the StatefulSet's pod
+template changed, which K8s always treats as a spec change regardless
+of whether the underlying content differs. That part wasn't avoidable
+by any tag choice, only digest-pinning could have avoided it, and that
+was already off the table by the confirmed decision.
+
+Verified the *content* didn't change, at the most authoritative layer
+available — the actual running container's resolved image reference,
+not kubelet's summary status fields (which lagged/showed stale values
+briefly): `crictl ps -o json` on the node showed the running
+`postgres-0` container's `imageRef` as
+`sha256:19d88319be...` (an OCI image *config* digest). Cross-checked
+this against the amd64 platform manifest's own `config.digest` field
+(`ctr content get sha256:56f243d2...`) — **exact match.** This is as
+close to "prove the bytes are identical" as available without a full
+layer-by-layer diff: same config digest means same image config (env,
+entrypoint, layers list) end to end.
+
+`postgres --version` post-recreation: unchanged,
+`PostgreSQL 16.15 (Debian 16.15-1.pgdg13+2)`.
+
+### 11.3 Data and app-level connectivity, tested live
+
+- `pg_isready` → accepting connections immediately.
+- `SELECT count(*) FROM realm;` → `2` (PVC-backed data survived the pod
+  recreation, as expected for a StatefulSet — same volume, new pod).
+- Keycloak's logs showed a real but brief and expected blip right at
+  the moment of the swap: `UnknownHostException:
+  postgres.keycloak.svc.cluster.local` at `16:57:30`–`16:57:40` (the
+  ~10-second window while the old pod was terminating and the new one's
+  endpoint/DNS hadn't caught up yet, normal for a headless-Service
+  StatefulSet restart). No further DB errors in the logs after that.
+- Confirmed real recovery with a live functional test, not just "no
+  more errors in the log": Keycloak's own realm-config endpoint
+  requires a live DB read to answer. Testing it through Traefik hit the
+  pre-existing, unrelated TLS SAN issue (§10.3) and returned a
+  content-free `500` — not useful as a DB-connectivity test. Bypassed
+  Traefik with a direct `kubectl port-forward` to
+  `keycloak-rehearsal-service:8443` instead:
+  `GET /realms/master/.well-known/openid-configuration` →
+  `HTTP 200` with a real issuer URL in the response body. End-to-end
+  proof Keycloak is querying the freshly-recreated Postgres
+  successfully right now, not just that the pod looks healthy.
+
+### 11.4 Result
+
+**No-op version-wise, as intended.** Old floating tag `postgres:16` →
+confirmed running `PostgreSQL 16.15` (Debian 16.15-1.pgdg13+2, built
+2026-08-13) → new pinned tag `postgres:16.15`, verified via config-digest
+match to be the exact same image content, not just the same
+version-number string. One pod recreation happened (StatefulSet
+mechanics, unavoidable for any tag change from a floating tag) — zero
+data loss (PVC-backed), one brief (~10s) expected connection blip that
+self-recovered, confirmed via a live functional query afterward.
+
+**grc-access-ai**: checked, doesn't apply. It uses SQLite via a
+PVC-holder StatefulSet (`k8s/db/statefulset.yaml`, `busybox` holding the
+mount open) — no Postgres image anywhere in that repo. Logged as
+confirmed-N/A in that repo's own Wave 2 build log rather than silently
+skipped.
+
 ## Open items for next session
 
 1. ~~Add `docker-buildx-plugin` to `jenkins/Dockerfile`~~ — done this

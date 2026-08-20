@@ -41,7 +41,15 @@ spec:
     spec:
       containers:
         - name: postgres
-          image: docker.io/library/postgres:16
+          # Wave 2: pinned from the floating `16` tag to the exact version
+          # confirmed running (see docs/WAVE2_BUILD_LOG.md for how this was
+          # verified — the running image's own embedded manifest reports
+          # org.opencontainers.image.version=16.15, built 2026-08-13, and
+          # the amd64/linux platform-manifest digest matches today's live
+          # `16.15` tag exactly; only the top-level multi-arch index digest
+          # differs, from attestation-manifest churn on other platforms,
+          # not a change to the amd64 content this node actually runs).
+          image: docker.io/library/postgres:16.15
           ports:
             - containerPort: 5432
           envFrom:
