@@ -24,3 +24,14 @@ GRANT SELECT ON public.user_entity, public.credential, public.admin_event_entity
 -- `ALTER DEFAULT PRIVILEGES ... GRANT SELECT ON TABLES` — scoped to
 -- exactly the tables today's panels use. If a future panel needs a new
 -- table, that's a deliberate follow-up grant, not an implicit one.
+
+-- Wave 2 (event-type breakdown panels, 2026-08-21): event_entity added
+-- for the new Auth Failures Breakdown and TOTP Enrollment Events panels
+-- — confirmed against real rows first (LOGIN_ERROR,
+-- USER_DISABLED_BY_TEMPORARY_LOCKOUT, UPDATE_TOTP all genuinely present
+-- and queried live before this grant was written), same discipline as
+-- above. Negative-tested first: `grafana_readonly` was confirmed denied
+-- on `event_entity` before this grant, and confirmed still denied on
+-- unrelated tables (e.g. `client`) after it — see
+-- docs/WAVE2_BUILD_LOG.md for both test results.
+GRANT SELECT ON public.event_entity TO grafana_readonly;

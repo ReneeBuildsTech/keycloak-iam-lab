@@ -1356,6 +1356,160 @@ net effect this Wave is a materially smaller blast radius for a
 compromised Jenkins pipeline, even though this one specific capability
 is unchanged in kind.
 
+## 16. Event-type breakdown panels — auth failures, admin actions, TOTP enrollment (2026-08-21)
+
+Three new panels on the existing "Keycloak IAM — Wave 1 Foundation"
+dashboard (not a new dashboard — these are breakdowns by event type,
+genuinely distinct in shape from the three existing panels: a single
+Prometheus counter, a point-in-time gauge, and a raw recent-list
+table). Same discipline as every other Wave 2 panel: real schema
+confirmed first, queries built against real data, verified against a
+real baseline, negative-tested where a new grant was involved.
+
+### Step 1 — real schema and data, confirmed before designing anything
+
+Connected directly to `postgres-0` (the same "Keycloak Postgres
+(rehearsal)" Grafana already uses). `event_entity` — distinct from the
+already-granted `admin_event_entity` — existed but was not yet granted
+to `grafana_readonly`. Real content at the time of investigation: 24
+rows, exactly two types — `LOGIN_ERROR` (19: 18× `invalid_user_credentials`,
+1× `user_not_found`) and `USER_DISABLED_BY_TEMPORARY_LOCKOUT` (5),
+all from 2026-08-12 across 3 users — reads like a genuine brute-force/
+lockout test scenario. `admin_event_entity`: 19 rows, real breakdown
+across 9 `operation_type`/`resource_type` pairs. Realm config confirmed
+logging is genuinely active (`fintech-lab-rehearsal`:
+`events_enabled=true`, `admin_events_enabled=true`,
+`admin_events_details_enabled=true`) — not a misconfiguration story.
+
+**The real blocker**: zero TOTP-related rows existed anywhere.
+`credential` (already granted) had 0 rows with `type='otp'` — nobody
+has ever completed TOTP enrollment in this environment, consistent
+with the existing "TOTP Enrollment Progress" gauge panel's honest 0%.
+No `UPDATE_TOTP` or similar type in `event_entity` either. Confirmed
+with the user this was a real gap, not a query problem, and got
+explicit direction: generate one genuine enrollment rather than build
+against empty data or skip the panel.
+
+### Step 2 — a real TOTP enrollment, driven through Keycloak's actual flow
+
+Created a throwaway user (`wave2-panel-test`, `fintech-lab-rehearsal`)
+via the Admin API, set a password, then drove the **real** browser
+enrollment flow with `requests` (PKCE required by the `account-console`
+client — `Missing parameter: code_challenge_method` on the first
+attempt, added it) rather than fabricating a row: GET the auth
+endpoint with `kc_action=CONFIGURE_TOTP`, submit the login form, handle
+an intermediate `VERIFY_PROFILE` required action (this user had no
+`firstName`/`lastName`), reach the TOTP setup page, compute a real
+TOTP code from the issued secret (RFC 6238 HMAC-SHA1, implemented with
+stdlib only — no `pyotp` in this project, and verified my
+implementation against the RFC's own published test vector before
+trusting it), and submit.
+
+**Two real bugs found and fixed, not assumed correct on the first
+try**: (1) the QR-mode page's hidden `totpSecret` form field is *not*
+the base32 secret — it's an opaque value Keycloak uses internally;
+the actual secret to compute the code from is the human-readable text
+on the `mode=manual` page (`id="kc-totp-secret-key"`). First attempt
+decoded the wrong one and got `binascii.Error: Non-base32 digit
+found`. (2) Second attempt used the correct secret to *compute* the
+code but then overwrote the form's hidden `totpSecret` field with a
+"cleaned" version of it before submitting — silently invalidating the
+round-trip and producing `Invalid authenticator code.` every time.
+Fixed by passing the hidden field through unmodified and only adding
+the computed `totp` value. Confirmed working via the actual success
+signal (redirect to `.../account/?session_state=...`, not a page-text
+guess) and then in Postgres directly.
+
+**Confirmed real event-type string**: `UPDATE_TOTP` — plus, as a
+side effect of the same enrollment, `LOGIN`, `UPDATE_CREDENTIAL`,
+`VERIFY_PROFILE` (×2), and `UPDATE_PROFILE` all fired for real too.
+Noted honestly: this test procedure also added 2 `LOGIN_ERROR`/
+`invalid_request` rows to `event_entity` from earlier attempts before
+PKCE was added, and 2 admin-action rows (`CREATE USER`, `ACTION USER`/
+reset-password) to `admin_event_entity` from the Admin API calls used
+to create the test user — real rows, genuinely test-generated, not
+scrubbed (see cleanup note below for why).
+
+### Step 3 — `grafana_readonly` scope updated, negative-tested first
+
+Confirmed `grafana_readonly` was denied on `event_entity`
+(`permission denied for table event_entity`) *before* granting
+anything — the actual prior scope, not assumed. Granted
+`SELECT ON public.event_entity` (`k8s/postgres/grafana-readonly-role.sql`
+updated with the incremental grant + rationale). Confirmed positive
+access afterward, and confirmed it's still denied on an unrelated
+table (`client`) — the grant is exactly one table wider, nothing else.
+
+### Step 4 — panels built, and a provisioning discovery along the way
+
+Attempted to build via `POST /api/dashboards/db` as asked — got
+`"Cannot save provisioned dashboard"`. This dashboard is file-
+provisioned (`provisioned: true` in its own metadata, sourced from the
+`grafana-dashboards` ConfigMap built from `k8s/grafana/dashboard.json`
+— see `k8s/grafana/deployment.yaml`), and Grafana's file provisioner
+rejects direct API saves on provisioned dashboards by design (no
+`allowUiUpdates` override configured here). Adapted: verified every
+panel's exact query through Grafana's real query pipeline instead
+(`POST /api/ds/query` — proves datasource + role + query all work
+end-to-end through Grafana itself, not just raw `psql`), then wrote
+the three panels into `k8s/grafana/dashboard.json` (the actual source
+of truth this project already uses), reapplied the ConfigMap
+(`kubectl create configmap grafana-dashboards --from-file=... --dry-run=client -o yaml | kubectl apply -f -`,
+matching `k8s/README.md`'s own documented command), and restarted the
+Grafana deployment to pick it up immediately. Confirmed all 6 panels
+present in the live dashboard afterward via the API.
+
+Real datasource UID used: `PF92677DA53C9B595` (from `/api/datasources`
+— the actual postgres datasource UID), not the display-name string
+`"Keycloak Postgres (rehearsal)"` the three *existing* panels use.
+Incidental finding, not fixed: those three keep working via Grafana's
+legacy name-fallback resolution, which is out of scope for this task —
+flagging it here so it doesn't look like an oversight later.
+
+Panels added:
+- **"Auth Failures — Event Type Breakdown"** (`id: 4`, timeseries):
+  `event_entity` grouped by `type` (`LOGIN_ERROR`,
+  `USER_DISABLED_BY_TEMPORARY_LOCKOUT`), hourly buckets.
+- **"Admin Actions — Breakdown by Operation/Resource"** (`id: 5`,
+  barchart): `admin_event_entity` grouped by `operation_type` +
+  `resource_type`.
+- **"TOTP Enrollment Events"** (`id: 6`, table): `event_entity` filtered
+  to `type = 'UPDATE_TOTP'`.
+
+### Step 5 — verified against real baselines
+
+Each query run both directly (`psql -U grafana_readonly`) and through
+Grafana's `/api/ds/query`, same result both ways:
+
+| Panel | Real result |
+|---|---|
+| Auth Failures Breakdown | 6 rows: 5 `LOGIN_ERROR` time-buckets (2026-08-12) + 1 `USER_DISABLED_BY_TEMPORARY_LOCKOUT` bucket + 1 `LOGIN_ERROR` bucket from this session's own test noise (2026-08-21) |
+| Admin Actions Breakdown | 9 categories, `CREATE USER` and `ACTION USER` both at 4 (up from 3 — this session's test-user creation + password reset) |
+| TOTP Enrollment Events | exactly 1 row — the real enrollment from Step 2 |
+
+### Step 6 — cleanup
+
+Deleted the throwaway `wave2-panel-test` user via the Admin API
+(`204`). Confirmed cascade: `credential` back to 0 `otp` rows.
+**Deliberately did not touch `event_entity`** — confirmed the
+`UPDATE_TOTP` row (and the other rows this session added) are still
+there. `event_entity` has no FK to `user_entity` (confirmed via
+`\d event_entity` — by design, Keycloak's own event log is meant to
+outlive the accounts it references, same reason a real audit trail
+doesn't get scrubbed when an employee leaves). Scrubbing it would have
+undermined the actual point of building an audit-log panel in the
+first place.
+
+### Summary of what changed
+
+- `k8s/postgres/grafana-readonly-role.sql` — `event_entity` grant added.
+- `k8s/grafana/dashboard.json` — 3 new panels.
+- Live: `grafana_readonly` role, `grafana-dashboards` ConfigMap, and the
+  Grafana Deployment all updated to match, restarted, and re-verified.
+- No lasting synthetic state: test user and its OTP credential are
+  gone; the events they genuinely produced remain, same as any other
+  real historical action would.
+
 ## Open items for next session
 
 1. ~~Add `docker-buildx-plugin` to `jenkins/Dockerfile`~~ — done this
