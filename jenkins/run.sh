@@ -35,10 +35,25 @@
 #     docs/WAVE2_BUILD_LOG.md here for the audit this was scoped from).
 #     The old cluster-admin file is left on disk, unmounted, as a
 #     rollback fallback — not deleted as part of this change.
+#   - added `--group-add keep-groups` — forwards user's real host
+#     supplementary groups (specifically the new `containerd` group,
+#     gid 1002) into the container's actual process group list. This
+#     is what lets the non-root `jenkins` user reach
+#     /run/k3s/containerd/containerd.sock (now group-owned by
+#     `containerd`, via the k3s containerd config template — see
+#     docs/WAVE2_BUILD_LOG.md). A scoped-sudo approach was tried first
+#     and found structurally non-viable: rootless Podman's
+#     --userns=keep-id means container "root" (what sudo escalates to)
+#     maps to an unprivileged host subuid, never real host root, so no
+#     amount of sudo configuration could ever satisfy the socket's
+#     root:root ownership. Group membership doesn't have that problem —
+#     keep-groups passes real host GIDs through unchanged, no user-
+#     namespace remapping involved.
 set -euo pipefail
 
 podman run -d --name jenkins \
   --userns=keep-id \
+  --group-add keep-groups \
   --security-opt label=disable \
   --network=host \
   -e JAVA_OPTS="-Dhudson.plugins.git.GitSCM.ALLOW_LOCAL_CHECKOUT=true" \
