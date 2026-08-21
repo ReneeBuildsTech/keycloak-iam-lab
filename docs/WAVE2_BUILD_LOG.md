@@ -1014,6 +1014,170 @@ evaluation → Alertmanager routing → SNS publish → email delivery —
 with independent AWS-side proof at the final step, not just "the
 pieces all look wired up correctly."
 
+## 14. Jenkins cluster access scoped down — ServiceAccount + Role, not cluster-admin (2026-08-21)
+
+**Framing: this was the real boundary, not the containerd.sock issue in
+item 2 below.** A prior investigation this session (containerd.sock
+root-dependency options — group/ACL relax, a separate privileged
+component, etc.) turned up an inconvenient fact along the way:
+`jenkins/run.sh` mounts `/home/user/jenkins-kubeconfig/config` into
+the container, and that file is byte-for-byte `/etc/rancher/k3s/k3s.yaml`
+— the cluster-admin kubeconfig — differing only in the server IP
+(`127.0.0.1` vs `192.168.1.178`). Jenkins already had unrestricted
+`kubectl` cluster-admin over this node, which trivially allows spawning
+a privileged pod with a hostPath mount of `/` and running as root —
+full node root, reachable today regardless of what the containerd
+socket's unix permissions say. Narrowing the socket without fixing this
+would have been closing one door while a bigger one stayed open. This
+work closes the actual door.
+
+### Step 1 — audit: what the pipeline really does with kubectl
+
+Grepped `grc-access-ai/Jenkinsfile` (the only pipeline touching this
+cluster — confirmed no other repo/script/Makefile calls `kubectl`,
+`oc`, or `helm`) and every manifest its `Deploy` stage applies.
+`NAMESPACE = 'grc-p1'` is hardcoded, no override anywhere.
+
+Every real operation: `kubectl apply` across `k8s/00-namespace.yaml`,
+`k8s/db/statefulset.yaml`, `k8s/dashboard/deployment.yaml`,
+`k8s/prometheus/{configmap,deployment,pushgateway}.yaml`,
+`k8s/grafana/{dashboards-configmap,deployment}.yaml`,
+`k8s/ingress/{oauth2-proxy,traefik-route}.yaml`, plus
+`kubectl -n grc-p1 set image deployment/grc-dashboard ...` and
+`kubectl -n grc-p1 rollout status deployment/grc-dashboard`.
+
+Resource kinds touched, all in `grc-p1` except one: `Service`,
+`StatefulSet` (`apps`), `Deployment` (`apps`), `ConfigMap`,
+`PersistentVolumeClaim`, `Middleware`/`IngressRoute` (`traefik.io`).
+No `kubectl delete` anywhere. No Secrets, no Pods, no other namespace,
+no RBAC objects touched by the pipeline at all — none of that was
+granted.
+
+**One genuine exception, not a guess**: `00-namespace.yaml` applies a
+bare `Namespace` object (nothing else in that file). `Namespace` is
+cluster-scoped by Kubernetes' own design — a `Role`/`RoleBinding`
+cannot grant access to it regardless of intent. This is the only piece
+that legitimately needed a `ClusterRole`.
+
+### Step 2/3 — built
+
+`grc-access-ai/k8s/rbac/jenkins-deployer.yaml` (new, on
+`feature/k8s-jenkins-foundation`, not committed):
+
+- `ServiceAccount jenkins-deployer` in `grc-p1`.
+- `Role jenkins-deployer` (namespace `grc-p1`): `get, list, watch,
+  create, update, patch` on `services`, `configmaps`,
+  `persistentvolumeclaims` (core), `deployments`, `statefulsets`
+  (`apps`), `middlewares`, `ingressroutes` (`traefik.io`). No `delete`.
+- `RoleBinding jenkins-deployer` binding the above in `grc-p1`.
+- `ClusterRole grc-p1-jenkins-ns-bootstrap`: `create` on `namespaces`
+  (can't be `resourceNames`-restricted — the object doesn't exist yet
+  at authorization time), plus a separate rule for `get, patch` on
+  `namespaces` pinned to `resourceNames: ["grc-p1"]`. No `list`/`watch`/
+  `delete` on namespaces at all.
+- `ClusterRoleBinding grc-p1-jenkins-ns-bootstrap` binding the
+  `ServiceAccount` to that `ClusterRole`.
+
+Applied with the admin kubeconfig (`kubectl apply -f
+k8s/rbac/jenkins-deployer.yaml`) — all five objects created cleanly.
+
+Token: `kubectl -n grc-p1 create token jenkins-deployer --duration=8760h`
+— a bound ServiceAccount token (TokenRequest API, not a legacy
+non-expiring Secret-backed token), requested and granted the full
+1-year duration (`exp - iat = 31536000s` exactly, not capped by this
+k3s build). Built into a new kubeconfig,
+`/home/user/jenkins-kubeconfig/config-scoped` (server
+`192.168.1.178:6443`, same cluster CA as before, `namespace: grc-p1`
+in the context). **This token expires 2027-08-21 — needs rotation
+before then**, same operational pattern as this project's existing
+Postgres password rotation (§12.7). The old cluster-admin file
+(`.../jenkins-kubeconfig/config`) was left on disk, unmounted, as a
+rollback fallback — not deleted.
+
+`jenkins/run.sh`'s kubeconfig mount line changed from `.../config` to
+`.../config-scoped`; comment block updated explaining the swap. Jenkins
+container recreated with the new mount (`podman stop/rm` +
+`bash jenkins/run.sh`) — `jenkins_home` is a named volume, so this was
+a clean, reversible restart, no data loss.
+
+### Step 4 — tested
+
+**Full pipeline run — honest result, not overstated:** triggered the
+real `grc-access-ai` Jenkins job via its API (build #14). It reached
+the `Build` stage and failed at the exact same step as before —
+`ctr --address /run/k3s/containerd/containerd.sock ... images import -`
+→ `permission denied`. **This is item 2 below, unrelated to and not
+fixed by this session's RBAC work** — the pipeline never reaches
+`Deploy approval`/`Deploy` while that's broken, so it could not be used
+to exercise the new scoped kubeconfig end-to-end as originally hoped.
+Flagging this plainly rather than claiming a full green run that didn't
+happen.
+
+**What was actually run instead, faithfully**: inside the same
+`jenkins` container, in the same workspace build #14 had already
+checked out, ran the `Deploy` stage's exact command sequence, in the
+same order, targeting the currently-live image tag (`localhost/grc-access-ai:10`,
+not a fabricated one) so the test wouldn't push the live
+`grc-dashboard` deployment to a nonexistent image:
+
+```
+kubectl apply -f k8s/00-namespace.yaml
+kubectl apply -f k8s/db/statefulset.yaml
+kubectl apply -f k8s/dashboard/deployment.yaml
+kubectl apply -f k8s/prometheus/configmap.yaml -f k8s/prometheus/deployment.yaml
+kubectl apply -f k8s/prometheus/pushgateway.yaml
+kubectl apply -f k8s/grafana/dashboards-configmap.yaml -f k8s/grafana/deployment.yaml
+kubectl apply -f k8s/ingress/oauth2-proxy.yaml -f k8s/ingress/traefik-route.yaml
+kubectl -n grc-p1 set image deployment/grc-dashboard dashboard=localhost/grc-access-ai:10
+kubectl -n grc-p1 rollout status deployment/grc-dashboard --timeout=120s
+```
+
+All nine commands succeeded under the scoped `jenkins-deployer`
+identity — no RBAC denials. `rollout status` completed
+("successfully rolled out"), confirmed the resulting pod
+`Running 1/1`, and confirmed the live service still answered
+(`curl -sk https://localhost/ -H "Host: grc-dashboard.lab"` → `302`,
+same as before the test) — the workload was left in the same healthy
+state it started in.
+
+**Negative — genuinely denied, not just untested.** Same scoped
+kubeconfig, all seven probes returned `Forbidden`:
+
+| Probe | Result |
+|---|---|
+| `get secrets -n grc-p1` | denied — `cannot list resource "secrets"` |
+| `get pods -n kube-system` | denied — `cannot list resource "pods" ... in "kube-system"` |
+| `create clusterrolebinding ... --clusterrole=cluster-admin` | denied — `cannot create resource "clusterrolebindings" ... at the cluster scope` |
+| `get namespace kube-system` | denied — `cannot get resource "namespaces" ... "kube-system"` |
+| `patch namespace default` | denied — `cannot get resource "namespaces" ... "default"` |
+| `get namespaces` (list, no name) | denied — `cannot list resource "namespaces" ... at the cluster scope` |
+| `delete deployment/grc-dashboard -n grc-p1 --dry-run=server` | denied — `cannot delete resource "deployments"` |
+
+**Specific proof requested for the `resourceNames` restriction**: the
+two probes above (`get namespace kube-system`, `patch namespace
+default`) confirm the ClusterRole's `resourceNames: ["grc-p1"]` isn't
+just decorative — both were denied with the same "cannot get resource
+namespaces" error pattern as if no `get` verb existed for them at all.
+Paired with a positive control, `get namespace grc-p1`, which
+succeeded (`grc-p1  Active  8d`) — proving the restriction is precisely
+scoped to the one name, not either wide open or accidentally blocking
+everything.
+
+**`deployments -n keycloak`** (unrelated namespace, not in scope) was
+also checked and denied, confirming the `Role` doesn't leak beyond
+`grc-p1` even for resource kinds it does grant elsewhere.
+
+### Old grant vs. new grant, summarized
+
+- **Before**: `system:masters` cluster-admin, via `k3s.yaml`, identical
+  credential to the node's own root kubeconfig — every verb, every
+  resource, every namespace, cluster-wide.
+- **After**: `system:serviceaccount:grc-p1:jenkins-deployer` — nine
+  namespaced verbs on seven resource kinds in `grc-p1` only, plus
+  `create`/scoped-`get`/scoped-`patch` on exactly one `Namespace` by
+  name. No Secrets, no other namespaces, no RBAC self-service, no
+  delete, cluster-wide access reduced to a single named object.
+
 ## Open items for next session
 
 1. ~~Add `docker-buildx-plugin` to `jenkins/Dockerfile`~~ — done this
@@ -1028,7 +1192,12 @@ pieces all look wired up correctly."
    decision next session — options include adding a group-access path
    to the socket, moving the import step to a context that has it, or
    a scoped/documented root exception for just this command — not
-   attempted this session per scope.
+   attempted this session per scope. **Re-confirmed still failing on
+   build #14, same error, after §14's kubeconfig-scoping work** — that
+   work closed the bigger cluster-admin exposure (see §14's framing
+   note) but this socket permission issue is separate and still
+   entirely open; the pipeline still can't reach `Deploy` on its own
+   today.
 3. New from this session: two more rollback containers now exist
    alongside the volume backup — `jenkins-old-root-rollback` (original
    root-based container, pre-Wave-2) and `jenkins-pre-buildx-rollback`
