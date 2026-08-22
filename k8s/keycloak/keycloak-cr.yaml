@@ -97,3 +97,15 @@ spec:
       - podSelector:
           matchLabels:
             app: prometheus
+  # Wave 2 per-workload ServiceAccount audit: this StatefulSet's pods ran
+  # as `default` before this — no first-class CR field sets
+  # serviceAccountName, so this uses the same "unsupported" escape hatch
+  # as everything else the operator doesn't expose directly (confirmed via
+  # `kubectl explain keycloak.spec.unsupported.podTemplate.spec` — a real
+  # field, same pattern as spec.networkPolicy above being the supported
+  # customization point rather than hand-editing the generated resource).
+  # See k8s/keycloak/rbac.yaml for why this SA/Role exists at all.
+  unsupported:
+    podTemplate:
+      spec:
+        serviceAccountName: keycloak-rehearsal

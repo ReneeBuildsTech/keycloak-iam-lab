@@ -1,0 +1,49 @@
+# Wave 2: per-workload ServiceAccount audit. keycloak-rehearsal was found
+# running as `default` while genuinely calling the K8s API — Keycloak's
+# JGroups/Infinispan clustering is configured for the "kubernetes" cache
+# stack (KC_CACHE_STACK=kubernetes on the CR-generated StatefulSet), which
+# uses KUBE_PING to discover peer pods via the API. Confirmed this wasn't
+# just theoretical: `kubectl auth can-i list pods
+# --as=system:serviceaccount:keycloak:default -n keycloak` returned "no" —
+# discovery has been silently unable to actually list peers this whole
+# time, currently invisible only because this is a single-replica
+# deployment ("no members discovered... creating cluster as coordinator"
+# looks identical whether discovery genuinely found zero peers or was
+# denied outright). Scaling to 2+ replicas today would silently fail to
+# cluster.
+#
+# Role is `get/list/watch` on `pods`, namespace-wide (not scoped further)
+# — this is the actual ceiling of what RBAC can express here, not a
+# scoping shortcut: `list` cannot be restricted by label selector at the
+# RBAC layer, only by the caller's own client-side filtering (which is
+# exactly what JGroups' KUBE_PING does after listing). No narrower grant
+# is possible for this mechanism.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: keycloak-rehearsal
+  namespace: keycloak
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: keycloak-rehearsal
+  namespace: keycloak
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: keycloak-rehearsal
+  namespace: keycloak
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: keycloak-rehearsal
+subjects:
+  - kind: ServiceAccount
+    name: keycloak-rehearsal
+    namespace: keycloak

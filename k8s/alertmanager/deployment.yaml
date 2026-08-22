@@ -21,6 +21,12 @@ spec:
       labels:
         app: alertmanager
     spec:
+      # Wave 2 per-workload ServiceAccount audit: this pod never calls the
+      # K8s API (static config file, no --cluster.* peer-discovery flags,
+      # confirmed against its actual args below) — removes the default
+      # token from the pod entirely rather than relying on `default`'s
+      # lack of RBAC grants.
+      automountServiceAccountToken: false
       containers:
         - name: alertmanager
           image: docker.io/prom/alertmanager:v0.28.1

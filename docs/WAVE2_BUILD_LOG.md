@@ -1510,6 +1510,85 @@ first place.
   gone; the events they genuinely produced remain, same as any other
   real historical action would.
 
+## 17. Per-workload ServiceAccount audit — last remaining Wave 2 item (2026-08-21)
+
+Audited every Deployment/StatefulSet/Job/Pod in the `keycloak`
+namespace live (`kubectl get ... -o custom-columns=...serviceAccountName`),
+not assumed — this Wave has already found "assumed fine" wrong three
+times (Grafana's superuser Postgres role, grc-dashboard's zero RBAC,
+the cluster-admin kubeconfig), so the same discipline applied here too.
+
+### Audit table
+
+| Workload | Kind | Before | Calls K8s API? | After |
+|---|---|---|---|---|
+| `keycloak-operator` | Deploy | `keycloak-operator` | Yes — it's the operator | Unchanged, already correct |
+| `kube-state-metrics` | Deploy | `kube-state-metrics` | Yes — its whole purpose | Unchanged, already correct |
+| `alertmanager` | Deploy | `default` | No (static config, no `--cluster.*` peer flags) | `automountServiceAccountToken: false` |
+| `grafana` | Deploy | `default` | No (Prometheus + Postgres datasources only) | `automountServiceAccountToken: false` |
+| `prometheus` | Deploy | `default` | No (`static_configs` only, confirmed no `kubernetes_sd_configs`) | `automountServiceAccountToken: false` |
+| `postgres` | StatefulSet | `default` | No | `automountServiceAccountToken: false` |
+| `kc-toolbox` | bare Pod | `default` | No (Keycloak Admin API + Postgres client only) | `automountServiceAccountToken: false` (already stale/`Completed`, kept per the user's call rather than deleted) |
+| **`keycloak-rehearsal`** | StatefulSet (operator-managed) | `default` | **Yes — genuinely** | **New `keycloak-rehearsal` SA + Role** |
+
+### The one real finding
+
+`keycloak-rehearsal` (the actual Keycloak pod) was running as `default`
+while genuinely needing the K8s API: `KC_CACHE_STACK=kubernetes` on the
+CR-generated StatefulSet configures JGroups/Infinispan clustering to
+discover peers via `KUBE_PING`, confirmed live in its own startup logs
+("Starting JGroups channel... with stack kubernetes-patched"). Tested
+whether `default` could actually do what that requires, rather than
+assuming the "no members discovered... creating cluster as coordinator"
+log line meant it was working: `kubectl auth can-i list pods
+--as=system:serviceaccount:keycloak:default -n keycloak` → **no**.
+Discovery has been silently unable to list peers this whole time —
+invisible only because this is a single-replica deployment, where
+"found zero peers" and "was denied outright" produce the identical log
+line. Scaling to 2+ replicas today would silently fail to cluster.
+
+**Role**: `get/list/watch` on `pods`, namespace-wide — the actual
+ceiling of what RBAC can express here, not a scoping shortcut. `list`
+cannot be restricted by label selector at the RBAC layer; JGroups does
+its own label filtering client-side after listing. No narrower grant
+is possible for this mechanism (flagged to the user before
+implementing, since it's broader visibility than this Wave's other
+grants — confirmed as acceptable given there's no alternative).
+
+**Applied via** `spec.unsupported.podTemplate.spec.serviceAccountName`
+on the Keycloak CR (`k8s/keycloak/keycloak-cr.yaml`) — confirmed via
+`kubectl explain keycloak.spec.unsupported.podTemplate.spec` that this
+field genuinely exists and is the supported escape hatch for pod-spec
+fields the CRD doesn't expose directly, same pattern as
+`spec.networkPolicy` being used instead of hand-editing the
+operator-generated NetworkPolicy earlier this Wave. Editing the
+generated StatefulSet directly would have been reverted on the next
+reconcile.
+
+### Applied and verified
+
+- `k8s/keycloak/rbac.yaml` (new) + CR update applied; operator
+  reconciled the StatefulSet within seconds
+  (`kubectl explain` confirmed field, then observed live:
+  `spec.template.spec.serviceAccountName` flipped to
+  `keycloak-rehearsal`); pod rolled `1/1 Running`, `kubectl auth can-i
+  list pods --as=system:serviceaccount:keycloak:keycloak-rehearsal`
+  → **yes**. Same JGroups log line as before
+  ("no members discovered... creating cluster as coordinator") but now
+  a genuine result, not a masked failure.
+- Real login/token issuance re-verified post-restart (`admin-cli`
+  password grant against `master`, real `access_token` returned).
+- Prometheus targets: `up` for both `keycloak` and
+  `kube-state-metrics` jobs.
+- Grafana: `/api/health` OK, dashboard listing OK, and a real
+  Postgres-backed panel query (`SELECT count(*) FROM
+  admin_event_entity`) executed successfully through Grafana's own
+  query API post-restart — proves the datasource credentials (unrelated
+  to `automountServiceAccountToken`, stored in a separate Secret)
+  weren't disturbed by any of this.
+- All other pods in the namespace confirmed `1/1 Running` after their
+  rollouts.
+
 ## Open items for next session
 
 1. ~~Add `docker-buildx-plugin` to `jenkins/Dockerfile`~~ — done this

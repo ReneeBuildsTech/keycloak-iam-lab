@@ -39,6 +39,9 @@ spec:
       labels:
         app: postgres
     spec:
+      # Wave 2 per-workload ServiceAccount audit: Postgres never calls the
+      # K8s API.
+      automountServiceAccountToken: false
       containers:
         - name: postgres
           # Wave 2: pinned from the floating `16` tag to the exact version
