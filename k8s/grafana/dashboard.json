@@ -1,0 +1,127 @@
+{
+  "title": "Keycloak IAM — Wave 1 Foundation",
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": { "from": "now-6h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Auth Failures (login errors, 5m rate)",
+      "description": "Source: Prometheus, scraping Keycloak's built-in /metrics. keycloak_user_events_total{event=\"login\"} with a non-empty error label = failed login attempt.",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "Prometheus" },
+          "expr": "sum(increase(keycloak_user_events_total{event=\"login\", error!=\"\"}[5m])) by (realm, error)",
+          "legendFormat": "{{realm}} — {{error}}"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] }
+    },
+    {
+      "id": 2,
+      "title": "TOTP Enrollment Progress",
+      "description": "Source: Postgres (Keycloak's own DB — user_entity + credential tables), queried live. Not a Prometheus metric — Keycloak doesn't expose enrollment-state gauges via /metrics; this is a point-in-time state, not a counter, so a direct DB read is the accurate source.",
+      "type": "gauge",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "datasource": { "type": "postgres", "uid": "Keycloak Postgres (rehearsal)" },
+      "targets": [
+        {
+          "datasource": { "type": "postgres", "uid": "Keycloak Postgres (rehearsal)" },
+          "format": "table",
+          "rawSql": "SELECT round(100.0 * count(*) FILTER (WHERE c.type = 'otp') / GREATEST(count(*), 1), 1) AS pct_enrolled FROM user_entity ue LEFT JOIN credential c ON c.user_id = ue.id AND c.type = 'otp' WHERE ue.username != 'admin' AND ue.service_account_client_link IS NULL;",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 100,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "orange", "value": 50 },
+              { "color": "green", "value": 100 }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 3,
+      "title": "Admin Actions (recent)",
+      "description": "Source: Postgres (Keycloak's own DB — admin_event_entity table, populated when adminEventsEnabled=true on the realm). Keycloak does not expose admin events via Prometheus — user-event metrics only — so this panel reads the same table the Admin Console's own event log reads from.",
+      "type": "table",
+      "gridPos": { "h": 10, "w": 24, "x": 0, "y": 16 },
+      "datasource": { "type": "postgres", "uid": "Keycloak Postgres (rehearsal)" },
+      "targets": [
+        {
+          "datasource": { "type": "postgres", "uid": "Keycloak Postgres (rehearsal)" },
+          "format": "table",
+          "rawSql": "SELECT to_timestamp(admin_event_time / 1000) AS time, operation_type, resource_type, resource_path, auth_user_id FROM admin_event_entity ORDER BY admin_event_time DESC LIMIT 50;",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": { "defaults": {}, "overrides": [] }
+    },
+    {
+      "id": 4,
+      "title": "Auth Failures — Event Type Breakdown",
+      "description": "Source: Postgres (event_entity), queried live. Genuine breakdown by real event type present in this environment's data — LOGIN_ERROR and USER_DISABLED_BY_TEMPORARY_LOCKOUT are the only two auth-failure-shaped types that have ever occurred here (confirmed against live rows before building this panel, not assumed from Keycloak's generic docs). Distinct from the existing Prometheus-based single counter above — this is a per-type breakdown over time from Keycloak's own event log.",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 26 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "PF92677DA53C9B595" },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "PF92677DA53C9B595" },
+          "format": "time_series",
+          "rawSql": "SELECT date_trunc('hour', to_timestamp(event_time/1000)) AS time, type AS metric, count(*) AS value FROM event_entity WHERE type IN ('LOGIN_ERROR', 'USER_DISABLED_BY_TEMPORARY_LOCKOUT') GROUP BY 1, 2 ORDER BY 1;",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] }
+    },
+    {
+      "id": 5,
+      "title": "Admin Actions — Breakdown by Operation/Resource",
+      "description": "Source: Postgres (admin_event_entity), queried live. Grouped breakdown by operation_type + resource_type, distinct from the existing 'Admin Actions (recent)' raw list below — that panel shows individual recent rows, this one shows real aggregate counts per action category (9 real categories present in this environment, e.g. CREATE USER, ACTION USER (reset-password), CREATE REALM_ROLE).",
+      "type": "barchart",
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 34 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "PF92677DA53C9B595" },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "PF92677DA53C9B595" },
+          "format": "table",
+          "rawSql": "SELECT operation_type || ' ' || resource_type AS action, count(*) AS count FROM admin_event_entity GROUP BY operation_type, resource_type ORDER BY count DESC;",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "options": { "xField": "action" }
+    },
+    {
+      "id": 6,
+      "title": "TOTP Enrollment Events",
+      "description": "Source: Postgres (event_entity, type='UPDATE_TOTP'), queried live. Distinct from the existing 'TOTP Enrollment Progress' gauge above (a point-in-time % state from user_entity+credential) — this is the actual enrollment EVENT history. Confirmed real event-type string against a genuine enrollment performed live this session (Wave 2, 2026-08-21) for a throwaway test user (wave2-panel-test, cleaned up after verification) — event_entity had zero TOTP-related rows before that, so this panel had no real data to build or verify against until then. See docs/WAVE2_BUILD_LOG.md for the full verification.",
+      "type": "table",
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 42 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "PF92677DA53C9B595" },
+      "targets": [
+        {
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "PF92677DA53C9B595" },
+          "format": "table",
+          "rawSql": "SELECT to_timestamp(event_time/1000) AS time, user_id, ip_address FROM event_entity WHERE type = 'UPDATE_TOTP' ORDER BY event_time DESC LIMIT 50;",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": { "defaults": {}, "overrides": [] }
+    }
+  ]
+}

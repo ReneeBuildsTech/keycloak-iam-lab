@@ -1,25 +1,35 @@
-from kc_config import get_admin_client
+#!/usr/bin/env python3
+"""
+enforce_totp.py
+----------------
+Bulk re-enforcement of CONFIGURE_TOTP for users that predate the fix in
+kc_provision.py (new Joiner-workflow users get this set at creation —
+see provision_user() there). Run this once against any realm that was
+provisioned before that fix, to bring existing users in line.
 
-def enforce_totp_all_users():
-    kc = get_admin_client(realm_name='fintech-lab')
-    users = kc.get_users({})
+Shares enforce_browser_flow_totp() with kc_provision.py rather than
+duplicating the browser-flow logic.
+"""
+import sys
+import os
+sys.path.insert(0, os.path.dirname(__file__))
+from kc_config import get_admin_client, KC_REALM
+from kc_provision import enforce_browser_flow_totp
+
+def enforce_totp_all_users(admin):
+    users = admin.get_users({})
     for user in users:
-        if user['username'] == 'admin':
+        if user["username"] == "admin":
             continue
-        kc.update_user(user['id'], {'requiredActions': ['CONFIGURE_TOTP']})
-        print(f"TOTP required: {user['username']}")
+        admin.update_user(user["id"], {"requiredActions": ["CONFIGURE_TOTP"]})
+        print(f"  ✅ TOTP required: {user['username']}")
 
-def enforce_browser_flow_totp():
-    kc = get_admin_client(realm_name='fintech-lab')
-    flows = kc.get_authentication_flow_executions('browser')
-    for flow in flows:
-        if 'otp' in flow.get('providerId', '').lower():
-            kc.update_authentication_flow_executions(
-                'browser', {'id': flow['id'], 'requirement': 'REQUIRED'}
-            )
-            print(f"OTP flow REQUIRED: {flow['displayName']}")
+def main():
+    admin = get_admin_client(realm_name=KC_REALM)
+    print(f"[*] Bulk TOTP re-enforcement — realm: {KC_REALM}")
+    enforce_totp_all_users(admin)
+    enforce_browser_flow_totp(admin)
+    print("✅ TOTP enforcement complete.")
 
-if __name__ == '__main__':
-    enforce_totp_all_users()
-    enforce_browser_flow_totp()
-    print('TOTP enforcement complete.')
+if __name__ == "__main__":
+    main()

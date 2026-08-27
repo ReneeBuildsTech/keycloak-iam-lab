@@ -1,0 +1,68 @@
+# One-off admin toolbox: runs the existing scripts/*.py against the
+# in-cluster Keycloak Service DNS name, proving the localhost-hardcode fix
+# actually resolves in-cluster rather than just in theory. Not meant to be
+# long-lived — delete after the rehearsal realm is provisioned and verified.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: kc-toolbox
+  namespace: keycloak
+spec:
+  restartPolicy: Never
+  # Wave 2 per-workload ServiceAccount audit: this pod runs the existing
+  # scripts/*.py against Keycloak's Admin API and Postgres directly — no
+  # kubectl, no K8s client library, no K8s API calls at all.
+  automountServiceAccountToken: false
+  containers:
+    - name: toolbox
+      image: docker.io/library/python:3.12-slim
+      command: ["sh", "-c", "pip install --quiet python-keycloak python-dotenv psycopg2-binary urllib3 && sleep 3600"]
+      env:
+        - name: KC_URL
+          value: "https://keycloak-rehearsal-service.keycloak.svc.cluster.local:8443"
+        - name: KC_REALM
+          value: "fintech-lab-rehearsal"
+        - name: KC_ADMIN_USER
+          valueFrom:
+            secretKeyRef:
+              name: keycloak-admin-credentials
+              key: username
+        - name: KC_ADMIN_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: keycloak-admin-credentials
+              key: password
+        - name: PG_HOST
+          value: "postgres.keycloak.svc.cluster.local"
+        - name: PG_PORT
+          value: "5432"
+        - name: PG_USER
+          valueFrom:
+            secretKeyRef:
+              name: postgres-credentials
+              key: POSTGRES_USER
+        - name: PG_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: postgres-credentials
+              key: POSTGRES_PASSWORD
+        - name: PG_DB
+          valueFrom:
+            secretKeyRef:
+              name: postgres-credentials
+              key: POSTGRES_DB
+      volumeMounts:
+        - name: scripts
+          mountPath: /scripts
+      resources:
+        requests:
+          cpu: 50m
+          memory: 128Mi
+        limits:
+          cpu: 250m
+          memory: 256Mi
+  volumes:
+    - name: scripts
+      configMap:
+        name: kc-scripts
+        defaultMode: 0755

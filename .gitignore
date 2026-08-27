@@ -1,5 +1,7 @@
 # Credentials — NEVER commit
 .env
+k8s/secrets.env
+k8s/*/saml-*-export.json
 
 # TLS private keys
 certs/*.key
@@ -18,3 +20,4 @@ data/pgdata/
 
 # Audit reports (contain PII)
 data/reports/
+scripts/.redact_local.sh

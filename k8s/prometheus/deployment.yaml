@@ -1,0 +1,92 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: prometheus-data
+  namespace: keycloak
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prometheus
+  namespace: keycloak
+spec:
+  replicas: 1
+  # Wave 2 finding: default RollingUpdate deadlocks a single-replica
+  # Deployment backed by an exclusive-lock PVC. Hit this live rolling out
+  # the Wave 2 config change — maxUnavailable rounds down to 0 at
+  # replicas=1, so the old pod is never killed until the new one is
+  # Ready, but the new pod can't become Ready because Prometheus's TSDB
+  # lockfile is still held by the old, still-running pod ("opening
+  # storage failed: lock DB directory: resource temporarily
+  # unavailable"). Recreate avoids this by killing the old pod first.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: prometheus
+  template:
+    metadata:
+      labels:
+        app: prometheus
+    spec:
+      # Wave 2 per-workload ServiceAccount audit: confirmed no
+      # kubernetes_sd_configs anywhere in prometheus/configmap.yaml (static
+      # scrape targets only, by design — see that file's own comment), so
+      # this pod never calls the K8s API.
+      automountServiceAccountToken: false
+      containers:
+        - name: prometheus
+          image: docker.io/prom/prometheus:v2.55.1
+          args:
+            - --config.file=/etc/prometheus/prometheus.yml
+            - --storage.tsdb.path=/prometheus
+            - --storage.tsdb.retention.time=7d
+          ports:
+            - containerPort: 9090
+          volumeMounts:
+            - name: config
+              mountPath: /etc/prometheus
+            - name: rules
+              mountPath: /etc/prometheus/rules
+            - name: data
+              mountPath: /prometheus
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 300m
+              memory: 384Mi
+          readinessProbe:
+            httpGet:
+              path: /-/ready
+              port: 9090
+            initialDelaySeconds: 5
+      volumes:
+        - name: config
+          configMap:
+            name: prometheus-config
+        - name: rules
+          configMap:
+            name: prometheus-rules
+        - name: data
+          persistentVolumeClaim:
+            claimName: prometheus-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: prometheus
+  namespace: keycloak
+spec:
+  selector:
+    app: prometheus
+  ports:
+    - port: 9090
+      targetPort: 9090

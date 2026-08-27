@@ -14,6 +14,12 @@ urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 load_dotenv(dotenv_path=Path(__file__).resolve().parent.parent / ".env")
 
+# KC_URL default assumes the Podman lab (localhost:8443). For the K8s
+# deployment, set KC_URL explicitly — to the in-cluster Service DNS name
+# when running as a Job/Pod inside the cluster (e.g.
+# https://keycloak-rehearsal-service.keycloak.svc.cluster.local:8443), or
+# to https://localhost:<port-forward-port> when running from the VM via
+# `kubectl port-forward`. See k8s/README.md.
 KC_URL        = os.getenv("KC_URL", "https://localhost:8443")
 KC_REALM      = os.getenv("KC_REALM", "fintech-lab")
 KC_ADMIN_USER = os.getenv("KC_ADMIN_USER", "admin")

@@ -1,0 +1,47 @@
+# Wave 2: single shared Alertmanager instance, serving both this repo's
+# Prometheus (keycloak namespace) and grc-access-ai's Prometheus (grc-p1
+# namespace) — one consistent alerting path, per the confirmed Wave 2
+# architecture decision. Lives here rather than grc-access-ai since it's
+# genuinely shared infrastructure, not owned by either single app.
+#
+# SNS receiver uses AWS SDK's default credential chain (env vars from
+# alertmanager-aws-credentials Secret, injected via envFrom on the
+# Deployment) rather than hardcoding access_key/secret_key in this
+# ConfigMap — same reasoning grc-access-ai's cert_engine.py already
+# follows for its own boto3 SNS client (see k8s/README.md / Wave 2 build
+# log for the investigation that confirmed this pattern).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: alertmanager-config
+  namespace: keycloak
+data:
+  alertmanager.yml: |
+    global:
+      resolve_timeout: 5m
+
+    route:
+      receiver: sns-infra-alerts
+      group_by: ['alertname', 'namespace']
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 4h
+
+    receivers:
+      - name: sns-infra-alerts
+        sns_configs:
+          - topic_arn: 'arn:aws:sns:us-east-1:<account-id>:wave2-infra-alerts'
+            sigv4:
+              region: 'us-east-1'
+            subject: '[Wave2 Infra Alert] {{ .CommonLabels.alertname }} ({{ .CommonLabels.namespace }})'
+            message: |
+              {{ range .Alerts }}
+              Status: {{ .Status }}
+              Alert: {{ .Labels.alertname }}
+              Namespace: {{ .Labels.namespace }}
+              Pod: {{ .Labels.pod }}{{ if .Labels.job_name }}
+              Job: {{ .Labels.job_name }}{{ end }}
+              Summary: {{ .Annotations.summary }}
+              Description: {{ .Annotations.description }}
+
+              {{ end }}

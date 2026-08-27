@@ -40,12 +40,28 @@ DAYS_LEFT=$(( (EXPIRY_EPOCH - NOW_EPOCH) / 86400 ))
 log "INFO" "Certificate valid for ${DAYS_LEFT} more days"
 
 log "INFO" "Checking Keycloak HTTPS..."
-HTTP_CODE=$(curl -sk -o /dev/null -w "%{http_code}" https://localhost:8443/realms/master)
-log "INFO" "Keycloak HTTPS responded: HTTP $HTTP_CODE"
+KC_HEALTH_URL="${KC_HEALTH_URL:-https://localhost:8443/realms/master}"
+HTTP_CODE=$(curl -sk -o /dev/null -w "%{http_code}" "$KC_HEALTH_URL")
+log "INFO" "Keycloak HTTPS responded ($KC_HEALTH_URL): HTTP $HTTP_CODE"
 
 log "INFO" "Checking container privilege..."
-PRIV=$(podman inspect keycloak --format '{{.HostConfig.Privileged}}')
-log "INFO" "Keycloak container privileged: ${PRIV}"
+if podman inspect keycloak >/dev/null 2>&1; then
+    PRIV=$(podman inspect keycloak --format '{{.HostConfig.Privileged}}')
+    log "INFO" "Keycloak container privileged: ${PRIV}"
+else
+    log "INFO" "No local 'keycloak' Podman container found — skipping (K8s deployment checks pod security context separately)"
+fi
+
+log "INFO" "Checking SELinux enforcement..."
+if command -v getenforce >/dev/null 2>&1; then
+    SELINUX_MODE=$(getenforce)
+    log "INFO" "SELinux mode: ${SELINUX_MODE}"
+    if [ "$SELINUX_MODE" != "Enforcing" ]; then
+        log "WARN" "SELinux is not in Enforcing mode — MAC layer control is not active"
+    fi
+else
+    log "WARN" "getenforce not found — cannot verify SELinux mode on this host"
+fi
 
 chmod 600 "$LOGFILE"
 log "INFO" "Hardening complete"

@@ -327,7 +327,7 @@ keycloak-iam-lab/
 │   ├── kc_audit.py             # Audit report generation — 4 CSV report types
 │   ├── kc_deprovision.py       # Leaver workflow — disable · session revoke · inactive audit
 │   ├── kc_db_ingest.py         # Keycloak events → PostgreSQL iam_audit schema
-│   ├── enforce_totp.py         # Bulk TOTP enrollment enforcement across all non-admin users
+│   ├── enforce_totp.py         # Re-enforces CONFIGURE_TOTP on pre-existing users; kc_provision.py sets it at creation for new ones
 │   └── harden_keycloak.sh      # CIS RHEL 10 hardening — sysctl · firewalld · SELinux
 ├── sql/
 │   └── kc_audit_queries.sql    # 7 compliance SQL queries — MFA · inactive · RBAC · auth events

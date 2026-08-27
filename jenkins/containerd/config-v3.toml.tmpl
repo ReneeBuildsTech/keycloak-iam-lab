@@ -1,0 +1,96 @@
+# k3s containerd config override (config-v3.toml.tmpl) — Wave 2.
+#
+# Tracked here as the source of truth, but NOT auto-deployed by any
+# script in this repo — k3s only reads this from a fixed host path,
+# so applying a change means manually copying it to
+# /var/lib/rancher/k3s/agent/etc/containerd/config-v3.toml.tmpl
+# (root:root, 644) and running `systemctl restart k3s`. See
+# docs/WAVE2_BUILD_LOG.md §15 for why this restart is safe (containerd
+# shims keep running containers alive across it) and for the incident
+# from building this file the first time (a literal Go-template
+# example inside a comment executed for real and briefly took the
+# control plane down — read that before editing this file again).
+#
+# This is a static copy of the k3s-generated config.toml (confirmed live
+# via `sudo cat .../config.toml` on this host, header comment: "Use
+# config-v3.toml.tmpl instead" — this exact filename, not the older
+# config.toml.tmpl name some k3s docs/versions use; this k3s version
+# (v1.36.3+k3s1) generates containerd config schema version 3), with one
+# change: gid added to the grpc section so containerd chowns
+# /run/k3s/containerd/containerd.sock to the containerd group
+# (gid 1002 on this host) at socket-creation time — durable across every
+# containerd/k3s restart, no race, unlike a raw setfacl on the socket
+# file (which lives on tmpfs and gets wiped on every restart).
+#
+# NOTE ON WHY THIS FILE IS A FULL STATIC COPY, NOT a base-plus-override:
+# k3s's own docs describe importing the generated config by invoking its
+# base template from within this file. That mechanism is deliberately
+# not used here, and — this note avoids the literal invocation syntax
+# on purpose — because this whole file is first run through Go's text
+# template engine, which scans the raw file for template action
+# delimiters with zero awareness of TOML comment syntax. Writing that
+# syntax literally anywhere in this file, even inside a TOML comment
+# explaining why it's avoided, executes it for real and splices the
+# entire base config into the file at that point (this broke the file
+# on first attempt this session — caught and fixed, not theoretical).
+# Separately, the base config already declares a grpc table, so
+# combining that mechanism with an appended second grpc block to add
+# gid would redeclare the same TOML table twice in one document, which
+# is invalid regardless. A full static copy sidesteps both problems, at
+# the cost of no longer auto-tracking k3s's generated config: if a
+# future k3s upgrade changes the base (new required plugin, changed
+# default, etc.), this file needs to be manually re-diffed against the
+# newly-generated config.toml and resynced. Documented here so that's
+# not a silent trap later.
+version = 3
+imports = ["/var/lib/rancher/k3s/agent/etc/containerd/config-v3.toml.d/*.toml"]
+root = "/var/lib/rancher/k3s/agent/containerd"
+state = "/run/k3s/containerd"
+
+[grpc]
+  address = "/run/k3s/containerd/containerd.sock"
+  gid = 1002
+
+[plugins.'io.containerd.internal.v1.opt']
+  path = "/var/lib/rancher/k3s/agent/containerd"
+
+[plugins.'io.containerd.grpc.v1.cri']
+  stream_server_address = "127.0.0.1"
+  stream_server_port = "10010"
+
+[plugins.'io.containerd.cri.v1.runtime']
+  enable_selinux = false
+  enable_unprivileged_ports = true
+  enable_unprivileged_icmp = true
+  device_ownership_from_security_context = false
+
+[plugins.'io.containerd.cri.v1.images']
+  snapshotter = "overlayfs"
+  disable_snapshot_annotations = true
+  use_local_image_pull = true
+
+[plugins.'io.containerd.cri.v1.images'.pinned_images]
+  sandbox = "rancher/mirrored-pause:3.10.2"
+
+[plugins.'io.containerd.cri.v1.runtime'.cni]
+  bin_dirs = ["/var/lib/rancher/k3s/data/cni"]
+  conf_dir = "/var/lib/rancher/k3s/agent/etc/cni/net.d"
+
+[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc]
+  runtime_type = "io.containerd.runc.v2"
+
+[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc.options]
+  SystemdCgroup = true
+
+[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runhcs-wcow-process]
+  runtime_type = "io.containerd.runhcs.v1"
+
+[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.'crun']
+  runtime_type = "io.containerd.runc.v2"
+
+[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.'crun'.options]
+  BinaryName = "/usr/bin/crun"
+  SystemdCgroup = true
+
+[plugins.'io.containerd.cri.v1.images'.registry]
+  config_path = "/var/lib/rancher/k3s/agent/etc/containerd/certs.d"

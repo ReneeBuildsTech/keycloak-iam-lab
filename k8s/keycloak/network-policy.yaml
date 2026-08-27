@@ -1,0 +1,51 @@
+# Wave 2 hardening. Scoped narrowly to the Keycloak pod only — Postgres,
+# Prometheus, Grafana, and the keycloak-operator pod are deliberately left
+# untouched this wave (namespace-wide default-deny is real, valuable work,
+# but its own scope: every legitimate egress path across the namespace
+# needs enumerating first, not folded into this pass under time pressure).
+#
+# Ingress for this same pod is handled separately, declaratively, via
+# `spec.networkPolicy` on keycloak-cr.yaml — the Keycloak Operator owns and
+# reconciles its own generated NetworkPolicy, so hand-editing it here would
+# just get reverted. This file is Egress-only so it composes with that
+# operator-owned Ingress policy instead of fighting it (NetworkPolicies
+# selecting the same pod are additive per policyType, not merged/replaced).
+#
+# Egress needs confirmed against the live pod, not assumed: Postgres
+# (postgres.keycloak.svc.cluster.local:5432, the CR's spec.db.host) and
+# cluster DNS (coredns in kube-system, needed to resolve that same
+# Service DNS name — without this rule the Postgres rule below would be
+# unreachable by hostname even though the IP-level policy allows it).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: keycloak-egress
+  namespace: keycloak
+spec:
+  podSelector:
+    matchLabels:
+      app: keycloak
+      app.kubernetes.io/instance: keycloak-rehearsal
+      app.kubernetes.io/managed-by: keycloak-operator
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: postgres
+      ports:
+        - port: 5432
+          protocol: TCP
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP

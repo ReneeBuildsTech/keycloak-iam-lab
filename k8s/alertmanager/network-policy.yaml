@@ -1,0 +1,63 @@
+# Wave 2: scoped to the Alertmanager pod only, same "named pods, not
+# namespace-wide" pattern as the earlier Wave 2 NetworkPolicy work
+# (docs/WAVE2_BUILD_LOG.md §10) — Alertmanager holds a real AWS
+# credential and is a new, genuinely sensitive component, so it gets the
+# same default-deny-then-allow treatment those pods did.
+#
+# Ingress: both Prometheus instances that publish alerts here — this
+# repo's own (app=prometheus, same keycloak namespace, no
+# namespaceSelector needed) and grc-access-ai's (app=prometheus,
+# grc-p1 namespace, cross-namespace).
+#
+# Egress: AWS SNS (broad internet on 443, same 0.0.0.0/0:443-minus-
+# cluster-CIDRs pattern as grc-access-ai's own AWS egress rule — SNS
+# regional endpoints aren't practical to pin to a static IP block
+# either) and cluster DNS to resolve them.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: alertmanager-network-policy
+  namespace: keycloak
+spec:
+  podSelector:
+    matchLabels:
+      app: alertmanager
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: prometheus
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: grc-p1
+          podSelector:
+            matchLabels:
+              app: prometheus
+      ports:
+        - port: 9093
+          protocol: TCP
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.42.0.0/16
+              - 10.43.0.0/16
+      ports:
+        - port: 443
+          protocol: TCP
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP

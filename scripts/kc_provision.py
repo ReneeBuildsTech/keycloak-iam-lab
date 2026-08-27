@@ -104,6 +104,29 @@ OIDC_CLIENT = {
     }
 }
 
+# ADR-0003: dual OIDC + SAML support. clientId matches the ADR's naming
+# ("saml-sp") rather than the URL-style clientId used in the earlier
+# manually-console-configured client — that one was never captured in code
+# or export, which is exactly the gap this function closes.
+SAML_CLIENT = {
+    "clientId": "saml-sp",
+    "name": "Fintech SAML Service Provider",
+    "description": "SAML 2.0 SP-initiated SSO client. ADR-0003",
+    "enabled": True,
+    "protocol": "saml",
+    "publicClient": True,
+    "standardFlowEnabled": True,
+    "redirectUris": ["https://localhost:3001/*"],
+    "attributes": {
+        "saml.force.post.binding": "true",
+        "saml.server.signature": "true",
+        "saml.client.signature": "true",
+        "saml.authnstatement": "true",
+        "saml.signature.algorithm": "RSA_SHA256",
+        "saml_name_id_format": "username",
+    },
+}
+
 def ensure_realm_security_settings(admin):
     print("\n[*] Applying realm security settings...")
     admin.update_realm(
@@ -151,7 +174,10 @@ def provision_user(admin, user_def: dict):
         "lastName": user_def["lastName"],
         "enabled": user_def["enabled"],
         "attributes": user_def.get("attributes", {}),
-        "requiredActions": [],
+        # MFA enforcement — PCI DSS Req 8.4.2. Set at creation, not as a
+        # separate bolt-on step, so it can't be skipped by running only
+        # part of the Joiner workflow.
+        "requiredActions": ["CONFIGURE_TOTP"],
     }
     user_id = admin.create_user(user_payload)
     print(f"  ✅ Created user: {username} (ID: {user_id[:8]}...)")
@@ -167,6 +193,23 @@ def provision_user(admin, user_def: dict):
         print(f"  ✅ Role '{role_name}' assigned to: {username}")
     return user_id
 
+def enforce_browser_flow_totp(admin):
+    """
+    Requires the OTP execution step in the browser auth flow, so TOTP is
+    enforced at login for every user in the realm — not just newly
+    provisioned ones. Shared with enforce_totp.py, which re-runs this
+    (idempotently) against users that predate this control.
+    """
+    print("\n[*] Enforcing TOTP in browser authentication flow...")
+    flows = admin.get_authentication_flow_executions("browser")
+    for flow in flows:
+        if "otp" in flow.get("providerId", "").lower():
+            admin.update_authentication_flow_executions(
+                payload={"id": flow["id"], "requirement": "REQUIRED"},
+                flow_alias="browser",
+            )
+            print(f"  ✅ OTP flow REQUIRED: {flow['displayName']}")
+
 def create_oidc_client(admin):
     print("\n[*] Creating OIDC client...")
     existing = [c for c in admin.get_clients() if c.get("clientId") == OIDC_CLIENT["clientId"]]
@@ -177,6 +220,31 @@ def create_oidc_client(admin):
     print(f"  ✅ OIDC client created: {OIDC_CLIENT['clientId']}")
     secret = admin.get_client_secrets(client_id)
     print(f"  📋 Client secret: {secret.get('value', 'N/A')}")
+    return client_id
+
+def create_saml_client(admin):
+    """
+    Creates the saml-sp client described in ADR-0003. Unlike a client
+    created through the admin console, creating one via the Admin REST API
+    does NOT auto-generate a signing keypair — so this explicitly triggers
+    key generation afterward. That also means every environment that runs
+    this gets its own fresh signing key; keys are never carried between
+    environments (see k8s/README.md — the old exported key from the
+    Podman-based instance is intentionally never referenced here).
+    """
+    print("\n[*] Creating SAML client...")
+    existing = [c for c in admin.get_clients() if c.get("clientId") == SAML_CLIENT["clientId"]]
+    if existing:
+        print(f"  ⏭  SAML client already exists: {SAML_CLIENT['clientId']}")
+        return existing[0]["id"]
+    client_id = admin.create_client(SAML_CLIENT)
+    print(f"  ✅ SAML client created: {SAML_CLIENT['clientId']}")
+
+    generate_url = f"admin/realms/{KC_REALM}/clients/{client_id}/certificates/saml.signing/generate"
+    admin.connection.raw_post(generate_url, data="")
+    key_info = admin.get_client_certificate_key_info(client_id, "saml.signing")
+    cert_preview = key_info.get("certificate", "")[:40]
+    print(f"  ✅ Fresh SAML signing key generated (cert: {cert_preview}...)")
     return client_id
 
 def export_realm(admin):
@@ -200,7 +268,9 @@ def main():
     print("\n[*] Provisioning users (Joiner workflow)...")
     for user_def in USERS_TO_PROVISION:
         provision_user(admin, user_def)
+    enforce_browser_flow_totp(admin)
     create_oidc_client(admin)
+    create_saml_client(admin)
     export_realm(admin)
     print("\n" + "=" * 60)
     print("  ✅ Provisioning complete")
