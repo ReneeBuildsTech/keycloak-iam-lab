@@ -21,3 +21,5 @@ data/pgdata/
 # Audit reports (contain PII)
 data/reports/
 scripts/.redact_local.sh
+.claude/
+*.cast

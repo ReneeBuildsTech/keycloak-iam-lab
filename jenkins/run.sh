@@ -13,7 +13,7 @@
 #                                            1000 in-image)
 #   - added `--userns=keep-id`            — maps `jenkins` (container UID
 #                                            1000) directly onto host UID
-#                                            1000 (user), matching the
+#                                            1000 ($USER), matching the
 #                                            owner of the podman socket
 #                                            and the jenkins_home volume
 #                                            (see docs/adr/0001-podman-over-docker.md
@@ -27,7 +27,7 @@
 #     is /var/jenkins_home, not /root, so kubectl looks for its config
 #     there by default (confirmed via `podman run --entrypoint sh ...
 #     echo $HOME` against the built image)
-#   - kubeconfig source changed from /home/user/jenkins-kubeconfig/config
+#   - kubeconfig source changed from /home/$USER/jenkins-kubeconfig/config
 #     (a cluster-admin copy of /etc/rancher/k3s/k3s.yaml — same creds,
 #     only the server IP differed) to config-scoped, a bound
 #     ServiceAccount token for the namespaced jenkins-deployer identity
@@ -35,7 +35,7 @@
 #     docs/WAVE2_BUILD_LOG.md here for the audit this was scoped from).
 #     The old cluster-admin file is left on disk, unmounted, as a
 #     rollback fallback — not deleted as part of this change.
-#   - added `--group-add keep-groups` — forwards user's real host
+#   - added `--group-add keep-groups` — forwards $USER's real host
 #     supplementary groups (specifically the new `containerd` group,
 #     gid 1002) into the container's actual process group list. This
 #     is what lets the non-root `jenkins` user reach
@@ -59,8 +59,8 @@ podman run -d --name jenkins \
   -e JAVA_OPTS="-Dhudson.plugins.git.GitSCM.ALLOW_LOCAL_CHECKOUT=true" \
   -v jenkins_home:/var/jenkins_home \
   -v /run/user/1000/podman/podman.sock:/var/run/docker.sock \
-  -v /home/user/jenkins-kubeconfig/config-scoped:/var/jenkins_home/.kube/config:ro \
-  -v /home/user/grc-access-ai:/home/user/grc-access-ai:ro \
+  -v /home/$USER/jenkins-kubeconfig/config-scoped:/var/jenkins_home/.kube/config:ro \
+  -v /home/$USER/grc-access-ai:/home/$USER/grc-access-ai:ro \
   -v /run/k3s/containerd/containerd.sock:/run/k3s/containerd/containerd.sock \
   --restart=on-failure \
   localhost/jenkins-agent:latest

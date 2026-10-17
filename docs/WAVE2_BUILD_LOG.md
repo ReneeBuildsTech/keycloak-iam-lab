@@ -10,18 +10,18 @@ losing existing Jenkins state (jobs, credentials, identity).
 Container was already stopped (`Exited (143)`, 2 days idle) rather than
 running, so the audit ran directly against the named volume
 (`jenkins_home`, mountpoint
-`/home/user/.local/share/containers/storage/volumes/jenkins_home/_data`)
+`/home/$USER/.local/share/containers/storage/volumes/jenkins_home/_data`)
 instead of `podman exec`.
 
 Finding: ownership was split across two real host UIDs —
 
-- **6,121 paths** owned by host UID 1000 (user) — written after the
+- **6,121 paths** owned by host UID 1000 ($USER) — written after the
   container had been switched to `--user root` (root-in-rootless-podman
   maps to the real invoking host UID under the *default*, non-keep-id
   namespace).
 - **3,502 paths** (later corrected to **3,502**, see below) owned by
   host UID 525287 — `/etc/subuid`'s slot for container UID 1000
-  (`user:524288:65536` → UID 1000 lands at 524288+999). These were
+  (`$USER:524288:65536` → UID 1000 lands at 524288+999). These were
   the original Jenkins bootstrap files, written before the switch to
   root, including `identity.key.enc`, `secrets/master.key`,
   `secrets/org.jenkinsci.main.modules.instance_identity.InstanceIdentity.KEY`,
@@ -46,7 +46,7 @@ namespace) caught all 3,502.
 ## 2. Ownership fix — first attempt was wrong, caught and corrected
 
 Backed up the full volume first: `podman unshare tar -czpf` to
-`/home/user/jenkins_home_backups/jenkins_home_backup_20260819_222804.tar.gz`
+`/home/$USER/jenkins_home_backups/jenkins_home_backup_20260819_222804.tar.gz`
 (274MB, 9,629 entries, ownership verified to round-trip correctly on
 extraction).
 
@@ -64,7 +64,7 @@ view) before proceeding to the container swap. Corrected fix, verified
 on a throwaway test file first: `podman unshare chown -R 0:0 <path>` —
 namespace UID 0 is the one that maps back to real host UID 1000.
 Applied to the whole tree, re-verified: all 9,629 entries now real UID
-1000, `secrets/` readable directly as `user`, entry count still
+1000, `secrets/` readable directly as `$USER`, entry count still
 matches the backup (9,629 == 9,629).
 
 ## 3. Image build
@@ -167,7 +167,7 @@ default for everything else.
 ## 8. Rollback state
 
 `jenkins-old-root-rollback` left stopped, not removed. Volume backup at
-`/home/user/jenkins_home_backups/jenkins_home_backup_20260819_222804.tar.gz`.
+`/home/$USER/jenkins_home_backups/jenkins_home_backup_20260819_222804.tar.gz`.
 Deletion of either is a separate decision, not part of this task.
 
 ## 9. Follow-up session — buildx fix and re-run (2026-08-20)
@@ -1020,7 +1020,7 @@ pieces all look wired up correctly."
 item 2 below.** A prior investigation this session (containerd.sock
 root-dependency options — group/ACL relax, a separate privileged
 component, etc.) turned up an inconvenient fact along the way:
-`jenkins/run.sh` mounts `/home/user/jenkins-kubeconfig/config` into
+`jenkins/run.sh` mounts `/home/$USER/jenkins-kubeconfig/config` into
 the container, and that file is byte-for-byte `/etc/rancher/k3s/k3s.yaml`
 — the cluster-admin kubeconfig — differing only in the server IP
 (`127.0.0.1` vs `192.168.1.178`). Jenkins already had unrestricted
@@ -1086,7 +1086,7 @@ Token: `kubectl -n grc-p1 create token jenkins-deployer --duration=8760h`
 non-expiring Secret-backed token), requested and granted the full
 1-year duration (`exp - iat = 31536000s` exactly, not capped by this
 k3s build). Built into a new kubeconfig,
-`/home/user/jenkins-kubeconfig/config-scoped` (server
+`/home/$USER/jenkins-kubeconfig/config-scoped` (server
 `192.168.1.178:6443`, same cluster CA as before, `namespace: grc-p1`
 in the context). **This token expires 2027-08-21 — needs rotation
 before then**, same operational pattern as this project's existing
@@ -1200,9 +1200,9 @@ adjacent-but-different probes (`images ls`, a different `-n` value, no
 **But the one granted command still failed** — `permission denied`
 dialing the socket, even under `sudo`. Root cause, confirmed via
 `podman inspect jenkins`'s `UidMap` (`0:1:1000`, `1000:0:1`,
-`1001:1001:64536`) cross-referenced against `user`'s subuid range
+`1001:1001:64536`) cross-referenced against `$USER`'s subuid range
 (`524288:65536`): this container runs `--userns=keep-id`, which maps
-container UID 1000 (`jenkins`) to real host UID 1000 (`user`) —
+container UID 1000 (`jenkins`) to real host UID 1000 (`$USER`) —
 that part works — but container UID **0** (root, what `sudo`
 escalates to) maps to real host UID **524288**, an ordinary
 unprivileged subordinate UID, never real host root. `containerd.sock`
@@ -1224,7 +1224,7 @@ Per the original containerd.sock investigation's option 2, now
 actually built:
 
 1. **`containerd` group created** on the host (gid 1002),
-   `user` added to it (`usermod -aG containerd user`).
+   `$USER` added to it (`usermod -aG containerd $USER`).
 
 2. **Durable socket group ownership via k3s's containerd config
    template.** k3s v1.36.3+k3s1 generates containerd config schema
@@ -1278,7 +1278,7 @@ actually built:
    `/run`'s tmpfs and would be wiped on every restart).
 
 3. **`--group-add keep-groups` added to `jenkins/run.sh`.** Forwards
-   `user`'s real host supplementary groups — specifically the new
+   `$USER`'s real host supplementary groups — specifically the new
    `containerd` group — into the container's actual process
    credentials. Image rebuilt from the now-reverted (sudo-free)
    Dockerfile, container swapped (`jenkins-pre-groupfix-rollback`

@@ -2,7 +2,7 @@
 Dates: June 2-3, 2026
 Environment: RHEL 10 on Hyper-V | Keycloak 26.2.4 | PostgreSQL 16 | Podman
 Project Path: ~/projects/keycloak-iam-lab
-VS Code Remote SSH: user@<internal-host-ip>
+VS Code Remote SSH: $USER@<internal-host-ip>
 
 ## Session Summary
 
@@ -16,7 +16,7 @@ Resolution: VS Code Remote SSH
   Set-VMhost -EnableEnhancedSessionMode $true
   Set-VM -VMName "rhel10-iam" -EnhancedSessionTransportType HvSocket
   Installed VS Code + Remote SSH extension
-  Connected: user@<internal-host-ip>
+  Connected: $USER@<internal-host-ip>
   IMPORTANT: Always use the remote bash terminal in VS Code, not PowerShell.
 
 ## Phase 1: Dependencies
@@ -187,7 +187,7 @@ Commit History:
   Admin Username      : admin
   Admin Password      : REDACTED_ADMIN_PASSWORD
   OIDC Client Secret  : REDACTED_CLIENT_SECRET
-  SSH                 : user@<internal-host-ip>
+  SSH                 : $USER@<internal-host-ip>
   Project Path        : ~/projects/keycloak-iam-lab
   Keycloak Image      : quay.io/keycloak/keycloak:26.2.4
   PostgreSQL Image    : docker.io/postgres:16
