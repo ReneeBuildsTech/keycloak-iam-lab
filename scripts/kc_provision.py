@@ -134,9 +134,9 @@ def ensure_realm_security_settings(admin):
         payload={
             "bruteForceProtected": True,
             "permanentLockout": False,
-            "maxFailureWaitSeconds": 900,
+            "maxFailureWaitSeconds": 1800,
             "minimumQuickLoginWaitSeconds": 60,
-            "waitIncrementSeconds": 60,
+            "waitIncrementSeconds": 1800,
             "quickLoginCheckMilliSeconds": 1000,
             "maxDeltaTimeSeconds": 43200,
             "failureFactor": 5,
