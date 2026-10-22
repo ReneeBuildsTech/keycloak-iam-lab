@@ -218,8 +218,7 @@ def create_oidc_client(admin):
         return existing[0]["id"]
     client_id = admin.create_client(OIDC_CLIENT)
     print(f"  ✅ OIDC client created: {OIDC_CLIENT['clientId']}")
-    secret = admin.get_client_secrets(client_id)
-    print(f"  📋 Client secret: {secret.get('value', 'N/A')}")
+    print("Client secret not printed. Read it in the admin console under Clients, oidc-web-app, Credentials.")
     return client_id
 
 def create_saml_client(admin):
