@@ -1,23 +1,23 @@
 # P1 — Keycloak IAM Lab: Enterprise Identity & Access Management
 
 > **Portfolio context:** This project is part of the [ReneeBuilds Identity & Compliance Platform](https://reneebuilds.com).
-> First project in the platform · Next: [P2 — PAM Simulation](https://github.com/ReneeBuildsTech/pam-sim)
+> First project in the platform · Next: P2 — PAM Simulation (ReneeBuildsTech/pam-sim)
 > P1 establishes the identity foundation — realm configuration, JML lifecycle automation, and audit schema — that every downstream platform project builds on. The `fintech-lab` realm and Keycloak admin client pattern introduced here are reused directly in GRC P1.
 
 ---
 
 ## Portfolio Summary
 
-Identity and Access Management is the first control domain in every major compliance framework — and the hardest to get right at scale. P1 implements a production-grade IAM architecture from the ground up: Keycloak 26 runs as a hardened Podman container on RHEL 10 with TLS enforced, PostgreSQL 16 as the backend, and a full Python automation layer handling the Joiner-Mover-Leaver lifecycle against the `fintech-lab` realm. An `iam_audit` PostgreSQL schema with seven compliance SQL queries provides the evidence layer, and a credential report pipeline generates QSA-ready CSV artifacts on demand.
+Identity and Access Management is the first control domain in every major compliance framework — and the hardest to get right at scale. P1 implements a production-grade IAM architecture from the ground up: Keycloak 26 runs as a hardened Podman container on RHEL 10 with TLS enforced, PostgreSQL 16 as the backend, and a full Python automation layer handling the Joiner and Leaver lifecycle against the `fintech-lab` realm (Mover is manual). An `iam_audit` PostgreSQL schema with seven compliance SQL queries provides the evidence layer, and a credential report pipeline generates QSA-ready CSV artifacts on demand.
 
 This is not a tutorial deployment. Every configuration decision — PKCE on the OIDC client, SAML 2.0 SP-initiated SSO, brute-force lockout policy, TOTP MFA enforcement — maps to a specific compliance control and is documented with evidence.
 
 **Key capabilities:**
 - **Production Keycloak deployment** — TLS enforced; HTTP disabled; PostgreSQL backend; health endpoint on `:9000`
 - **`fintech-lab` realm** — isolated tenant with enterprise security policies; OIDC + SAML clients; RBAC
-- **JML lifecycle automation** — Python scripts for Joiner provisioning, Mover role transitions, Leaver deprovisioning and session revocation
-- **MFA enforcement** — TOTP policy (SHA1, 6-digit, 30s); `CONFIGURE_TOTP` required action on all non-admin users
-- **Compliance audit schema** — `iam_audit` PostgreSQL schema; real-time Keycloak event ingestion; seven compliance SQL queries
+- **JML lifecycle automation** — Python scripts for Joiner provisioning and Leaver deprovisioning with session revocation; Mover is manual (see Known Limitations)
+- **MFA enforcement** — TOTP policy (SHA1, 6-digit, 30s); `CONFIGURE_TOTP` required action set by `kc_provision.py` at creation and by `enforce_totp.py` on existing users, except a user named `admin`; the master-realm admin has no MFA from these scripts (see Known Limitations)
+- **Compliance audit schema** — `iam_audit` PostgreSQL schema; batch ingestion of Keycloak login events, admin events and session snapshots by polling the Admin API; seven compliance SQL queries
 - **CSV audit reports** — four report types generated on demand; QSA-ready access review artifacts
 
 ---
@@ -27,15 +27,15 @@ This is not a tutorial deployment. Every configuration decision — PKCE on the 
 **Adversary:** An external attacker conducting credential-based attacks against the identity perimeter, or an insider exploiting stale accounts and excessive role assignments that accumulate over time without automated JML enforcement.
 
 **Attack vectors addressed:**
-- Brute-force credential attacks — mitigated by 5-failure lockout with 15-minute window; logged to `iam_audit` schema
-- Stale account persistence — `kc_deprovision.py` flags and disables accounts inactive >90 days; maps to PCI DSS Req 8.2.6
-- Excessive role accumulation — Joiner/Mover workflow enforces role assignment at provisioning; no ad-hoc console grants
-- MFA bypass — `CONFIGURE_TOTP` required action blocks login until MFA is enrolled; cannot be skipped
+- Brute-force credential attacks — mitigated by a 5-failure lockout configured for 30 minutes; failed logins are ingested to the `iam_audit` schema by `kc_db_ingest.py` (see Known Limitations)
+- Stale account persistence — `kc_deprovision.py --audit-inactive` flags accounts whose newest live-session `lastAccess` (or `createdTimestamp` when no session exists) is older than 90 days; `--disable` is a separate flag; maps to PCI DSS Req 8.2.6
+- Excessive role accumulation — Joiner workflow assigns roles at provisioning; ad-hoc console grants are not blocked, and role-mapping admin events can be ingested to `iam_audit.provisioning_log` (first 200 admin events per run; see Known Limitations)
+- MFA bypass — `CONFIGURE_TOTP` required action set at creation plus an OTP step in the `browser` flow; observed live: the first login of a seeded user presents the authenticator setup screen and later logins prompt for a one-time code (see Known Limitations)
 - Session hijack after leaver — `kc_deprovision.py` revokes all active sessions at deprovisioning; not just account disable
 
-**Detection boundary:** P1 detects identity lifecycle violations and authentication anomalies at the Keycloak event layer. It does not provide real-time alerting — events are ingested into PostgreSQL for batch reporting. Real-time alerting on auth failures is introduced in P3 via EventBridge and Bedrock.
+**Detection boundary:** P1 records Keycloak login events, admin events and session snapshots in PostgreSQL for batch reporting with on-demand SQL queries. It does not provide real-time alerting; alerting on authentication failures is deferred.
 
-**Out of scope:** Privileged credential vaulting (P2), real-time auth failure alerting (P3), and AI-assisted access certification (GRC P1). P1 establishes the identity substrate that all three extend.
+**Out of scope:** Privileged credential vaulting (P2), real-time auth failure alerting (deferred), and AI-assisted access certification (GRC P1). P1 establishes the identity substrate that all three extend.
 
 ---
 
@@ -46,21 +46,21 @@ This is not a tutorial deployment. Every configuration decision — PKCE on the 
 | Scope Element | Simulated Value | Production Equivalent |
 |---|---|---|
 | Identity boundary | `fintech-lab` Keycloak realm | Entra ID / Okta tenant scoped to CDE workforce identities |
-| User population | `alice` · `bob` · `carol` — seeded via `kc_provision.py` | Full employee directory synced via SCIM from HR system of record |
-| MFA signal | `CONFIGURE_TOTP` required action — enrollment enforced at login | Phishing-resistant MFA (FIDO2 / passkey) with authenticator assurance level |
+| User population | `alice.finance` · `bob.admin` · `carol.audit` — seeded via `kc_provision.py` | Full employee directory synced via SCIM from HR system of record |
+| MFA signal | `CONFIGURE_TOTP` required action — enrollment required at login by configuration | Phishing-resistant MFA (FIDO2 / passkey) with authenticator assurance level |
 | Auth protocols | OIDC (PKCE) + SAML 2.0 SP-initiated SSO | Production SSO federation to CDE-adjacent applications |
-| Network boundary | localhost · RHEL 10 VM (Hyper-V) · Podman bridge `keycloak-net` | Internal VPC with PrivateLink; no public Keycloak endpoint |
+| Network boundary | ports published on `127.0.0.1` · RHEL 10 VM (Hyper-V) · Podman bridge `keycloak-net` | Internal VPC with PrivateLink; no public Keycloak endpoint |
 | Audit schema | `iam_audit` PostgreSQL schema — 3 tables | Dedicated audit database with read-replica for reporting; row-level security |
 | Keycloak backend | PostgreSQL 16 (Podman) | Managed RDS PostgreSQL with automated backups and encryption at rest |
 
-**Mock data:** `kc_provision.py` seeds three identities with deliberate variation in MFA enrollment state and role assignment to exercise the full audit query set. Regenerate:
+**Mock data:** `kc_provision.py` seeds three identities with different roles (`alice.finance`: `finance-analyst`, `bob.admin`: `finance-admin`, `carol.audit`: `audit-viewer`), each with the `CONFIGURE_TOTP` required action. Passwords are lab-only literals (see Known Limitations). Re-run:
 
 ```bash
-# Reset and reseed fintech-lab realm
-python3 scripts/kc_deprovision.py --disable alice --disable bob --disable carol
+# Re-apply provisioning to an existing realm
 python3 scripts/kc_provision.py
-python3 scripts/kc_db_ingest.py
 ```
+
+`kc_provision.py` skips roles, users and clients that already exist, so it changes no passwords, roles or required actions on existing users; it re-applies the realm security settings and rewrites `config/fintech-lab-export.json`. No script resets the realm: `kc_deprovision.py --disable USERNAME` disables one user per run, and `--remove USERNAME` deletes one user after a confirmation prompt.
 
 ---
 
@@ -96,7 +96,7 @@ python3 scripts/kc_db_ingest.py
 Transport: TLS (RSA-4096 CA · RSA-2048 server cert · SAN)
 Auth:      OIDC (PKCE · JWT role claims) + SAML 2.0 (SP-initiated SSO)
 MFA:       TOTP (SHA1 · 6-digit · 30s · CONFIGURE_TOTP required action)
-OS:        RHEL 10 · SELinux enforcing · firewalld · non-privileged Podman
+OS:        RHEL 10 · SELinux enforcing · firewalld · Podman containers without --privileged
 ```
 
 Compliance controls: PCI DSS v4.0 Req 8.2 · Req 8.3 · Req 8.4 · Req 8.6 · Req 10.2 · NIST AC-2 · IA-2 · IA-5 · AU-2
@@ -106,14 +106,14 @@ Compliance controls: PCI DSS v4.0 Req 8.2 · Req 8.3 · Req 8.4 · Req 8.6 · Re
 ## Component Breakdown
 
 - **Keycloak 26** (`podman run quay.io/keycloak/keycloak:26.2.4`) — production `start` mode; TLS enforced; HTTP disabled; health endpoint on `:9000`; PostgreSQL backend via `keycloak-net` Podman bridge.
-- **`fintech-lab` realm** (`config/fintech-lab-export.json`) — isolated tenant; OIDC client (`oidc-web-app`) with PKCE and JWT role claims; SAML 2.0 client (`saml-sp`) with SP-initiated SSO; RBAC roles `finance-analyst`, `finance-admin`, `audit-viewer`; brute-force protection 5 failures → 15-min lockout; TOTP MFA policy.
+- **`fintech-lab` realm** (created manually in the admin console; settings exported to `config/fintech-lab-export.json`) — isolated tenant; `scripts/kc_provision.py` creates the OIDC client (`oidc-web-app`) with PKCE and JWT role claims, the SAML 2.0 client (`saml-sp`) with SP-initiated SSO, the RBAC roles `finance-analyst`, `finance-admin`, `audit-viewer` and the three users; brute-force protection 5 failures → 30-minute lockout (see Known Limitations); TOTP MFA policy.
 - **Admin client factory** (`scripts/kc_config.py`) — shared `get_admin_client()` factory with TLS-aware session; imported by all automation scripts; single configuration point for realm targeting.
-- **Joiner workflow** (`scripts/kc_provision.py`) — creates users; assigns roles; enforces `CONFIGURE_TOTP` required action; ingests provisioning event to `iam_audit` schema.
-- **Audit reporter** (`scripts/kc_audit.py`) — queries Keycloak Admin API for token events, session activity, and role assignments; generates four CSV report types in `data/reports/`.
-- **Leaver workflow** (`scripts/kc_deprovision.py`) — disables account; revokes all active sessions (not just disable); flags inactive users >90 days; ingests deprovisioning event to `iam_audit` schema.
-- **DB ingestor** (`scripts/kc_db_ingest.py`) — polls Keycloak Admin Events API; ingests to `iam_audit.access_events`; idempotent on event ID.
-- **Compliance SQL** (`sql/kc_audit_queries.sql`) — seven queries covering MFA enrollment gaps, inactive accounts, role accumulation, failed authentication patterns, and access review artifacts.
-- **Hardening script** (`scripts/harden_keycloak.sh`) — CIS RHEL 10 kernel hardening via `sysctl`; firewalld rules; SELinux verification.
+- **Joiner workflow** (`scripts/kc_provision.py`) — creates roles, users and both clients; assigns roles; sets the `CONFIGURE_TOTP` required action; applies realm security settings; exports realm settings. The script does not write to `iam_audit`; provisioning reaches `iam_audit.provisioning_log` when `kc_db_ingest.py` ingests the admin events.
+- **Audit reporter** (`scripts/kc_audit.py`) — queries the Keycloak Admin API for users with roles, active sessions, login events and admin events; writes `01_users_summary.csv`, `02_active_sessions.csv`, `03_login_events.csv` and `04_admin_events.csv` to `data/reports/` (fixed names, overwritten on each run).
+- **Leaver workflow** (`scripts/kc_deprovision.py`) — `--disable` disables an account and revokes its active sessions; `--remove` deletes it after a confirmation prompt; `--audit-inactive --days 90` only reports, using live-session `lastAccess` or `createdTimestamp` and not login history. The script does not write to `iam_audit`; the resulting admin events are ingested by `kc_db_ingest.py`. If the account is already disabled, the script exits before revoking sessions.
+- **DB ingestor** (`scripts/kc_db_ingest.py`) — polls the Keycloak Admin API in batch: login events (first 500 events returned, filtered to `LOGIN`, `LOGIN_ERROR`, `LOGOUT`) to `iam_audit.access_events`; admin events (first 200 returned, filtered to resource types `USER` and `REALM_ROLE_MAPPING`) to `iam_audit.provisioning_log`; current sessions to `iam_audit.session_snapshots`. Re-runs insert duplicate rows (see Known Limitations).
+- **Compliance SQL** (`sql/kc_audit_queries.sql`) — seven queries: login failures in the last 24 hours; users with 5 or more failures in the last hour; privileged account activity; PCI-scope users with active sessions; segregation of duties; SOX quarterly access review; daily authentication summary.
+- **Hardening script** (`scripts/harden_keycloak.sh`) — uses `sudo` to enable `firewalld`, open `8443/tcp` and write seven `sysctl` settings; logs certificate days remaining, the HTTPS response code, the Keycloak container privileged flag and the SELinux mode (warns when not Enforcing, does not change it). It runs no CIS benchmark check.
 
 ---
 
@@ -127,11 +127,11 @@ Compliance controls: PCI DSS v4.0 Req 8.2 · Req 8.3 · Req 8.4 · Req 8.6 · Re
 | Identity store | PostgreSQL 16 | Production-equivalent Keycloak backend; avoids embedded H2 limitations; enables `iam_audit` schema co-location |
 | Auth protocols | OIDC (PKCE) + SAML 2.0 | PKCE eliminates authorization code interception risk; SAML demonstrates enterprise SSO federation competency |
 | TLS | OpenSSL RSA-4096 CA + RSA-2048 server cert | Self-signed CA eliminates third-party dependency; SAN enforces hostname binding |
-| MFA | TOTP — `CONFIGURE_TOTP` required action | Enrollment enforced at login; cannot be bypassed; maps directly to GRC P1 certification target |
+| MFA | TOTP — `CONFIGURE_TOTP` required action | Enrollment required at login by configuration (`CONFIGURE_TOTP` plus an OTP step in the `browser` flow); first-login enrollment observed live (see Known Limitations); maps directly to GRC P1 certification target |
 | OS | RHEL 10 · SELinux enforcing · firewalld | Enterprise-grade hardening baseline; SELinux enforcing adds MAC above DAC; consistent across platform |
 | Audit | PostgreSQL `iam_audit` schema | Co-located with Keycloak backend; SQL compliance queries run against live event data |
 
-> **Enterprise equivalent:** This stack replicates the identity foundation of Microsoft Entra ID (realm → tenant, OIDC/SAML federation, RBAC) and SailPoint IdentityNow (JML lifecycle automation, access reviews, CSV audit artifacts) — built on open-source tooling. The `fintech-lab` realm is the direct predecessor of the Entra ID `fintech-lab` tenant configured in the SC-300 project.
+> **Enterprise equivalent:** This stack replicates the identity foundation of Microsoft Entra ID (realm → tenant, OIDC/SAML federation, RBAC) and SailPoint IdentityNow (JML lifecycle automation, access reviews, CSV audit artifacts) — built on open-source tooling. An Entra ID tenant equivalent to this realm is deferred (ADR-006 in the `multicloud-identity-governance` repository).
 
 ---
 
@@ -140,19 +140,19 @@ Compliance controls: PCI DSS v4.0 Req 8.2 · Req 8.3 · Req 8.4 · Req 8.6 · Re
 | Control | Implementation | File | Framework |
 |---|---|---|---|
 | Unique user IDs | One account per identity; no shared credentials in realm | `scripts/kc_provision.py` | PCI DSS Req 8.2.1 |
-| MFA enforcement | `CONFIGURE_TOTP` required action — blocks login until enrolled | `fintech-lab` realm config | PCI DSS Req 8.4.2 |
-| Brute-force protection | 5 failures → 15-minute lockout | `fintech-lab` realm config | PCI DSS Req 8.3.4 |
-| Inactive account detection | `kc_deprovision.py --audit-inactive --days 90` | `scripts/kc_deprovision.py` | PCI DSS Req 8.2.6 |
-| Session revocation on leaver | `kc_deprovision.py` revokes all active sessions at disable | `scripts/kc_deprovision.py` | PCI DSS Req 8.3.7 |
+| MFA enforcement | `CONFIGURE_TOTP` required action; prompts for enrollment at first login (observed live) | `scripts/kc_provision.py` · `scripts/enforce_totp.py` | PCI DSS Req 8.4.2 |
+| Brute-force protection | 5 failures → 30-minute lockout (see Known Limitations) | `fintech-lab` realm config | PCI DSS Req 8.3.4 |
+| Inactive account detection | `kc_deprovision.py --audit-inactive --days 90` reports only; uses live-session `lastAccess` or `createdTimestamp`, not login history | `scripts/kc_deprovision.py` | PCI DSS Req 8.2.6 |
+| Access revocation for terminated users | `kc_deprovision.py --disable` disables the account and revokes its active sessions in the same run | `scripts/kc_deprovision.py` | PCI DSS Req 8.2.5 |
 | RBAC role assignment | `finance-analyst` · `finance-admin` · `audit-viewer` — role per job function | `scripts/kc_provision.py` | NIST AC-2 / PCI DSS Req 7.2 |
-| JML lifecycle automation | Joiner + Mover + Leaver Python workflows | `scripts/kc_provision.py` · `kc_deprovision.py` | NIST AC-2 |
-| Auth event logging | Keycloak Admin Events → `iam_audit.access_events` | `scripts/kc_db_ingest.py` | PCI DSS Req 10.2 / NIST AU-2 |
+| JML lifecycle automation | Joiner and Leaver Python workflows; Mover is manual | `scripts/kc_provision.py` · `kc_deprovision.py` | NIST AC-2 |
+| Auth event logging | Keycloak login events → `iam_audit.access_events` | `scripts/kc_db_ingest.py` | PCI DSS Req 10.2 / NIST AU-2 |
 | Transport encryption | TLS enforced; HTTP disabled on all Keycloak endpoints | `podman run` config | PCI DSS Req 4.2.1 / NIST SC-8 |
-| PKCE enforcement | `oidc-web-app` client — PKCE required; no implicit flow | `fintech-lab` realm config | NIST IA-2(12) |
+| PKCE enforcement | `oidc-web-app` client — PKCE (S256) set; the script does not enable the implicit flow (see Known Limitations) | `scripts/kc_provision.py` | NIST IA-2 |
 | SELinux enforcing | MAC layer above DAC; verified by `harden_keycloak.sh` | `scripts/harden_keycloak.sh` | CIS RHEL 10 / NIST AC-3(3) |
 | TLS private key protection | `keycloak.key` excluded from source control via `.gitignore` | `.gitignore` | NIST SC-12 |
 | CSV access review artifacts | `kc_audit.py` — four report types on demand | `scripts/kc_audit.py` | PCI DSS Req 7.2.4 / NIST AC-2 |
-| Compliance SQL queries | Seven queries covering MFA gaps, stale accounts, role accumulation | `sql/kc_audit_queries.sql` | PCI DSS Req 8.2 · Req 10.2 |
+| Compliance SQL queries | Seven queries: login failures, repeated failures, privileged activity, PCI-scope sessions, segregation of duties, quarterly access review, daily authentication summary | `sql/kc_audit_queries.sql` | PCI DSS Req 8.2 · Req 10.2 |
 
 ---
 
@@ -161,29 +161,29 @@ Compliance controls: PCI DSS v4.0 Req 8.2 · Req 8.3 · Req 8.4 · Req 8.6 · Re
 | Framework | Control ID | Control Name | Implementation |
 |---|---|---|---|
 | **PCI DSS v4.0** | Req 7.2 | Access control system | RBAC roles scoped per job function; Joiner workflow enforces assignment at provisioning |
-| | Req 7.2.4 | Periodic access reviews | `kc_audit.py` generates CSV access review artifacts on demand; maps to QSA review cycle |
+| | Req 7.2.4 | Periodic access reviews | SQL query 6 in `sql/kc_audit_queries.sql` (quarterly access review) and the `kc_audit.py` user summary CSV support reviews on demand |
 | | Req 8.2.1 | Unique user IDs | One account per identity enforced at `kc_provision.py`; no shared credentials in realm |
-| | Req 8.2.6 | Inactive account removal | `kc_deprovision.py --audit-inactive --days 90` flags accounts for deprovisioning |
-| | Req 8.3.4 | Lockout policy | 5 failures → 15-minute lockout enforced at realm level |
-| | Req 8.3.7 | Session management | Active sessions revoked at leaver deprovisioning — not deferred |
-| | Req 8.4.2 | MFA for CDE access | `CONFIGURE_TOTP` required action blocks CDE-scoped login until MFA enrolled |
-| | Req 10.2 | Audit log events | Keycloak Admin Events ingested to `iam_audit.access_events` via `kc_db_ingest.py` |
-| **NIST SP 800-53 r5** | AC-2 | Account Management | Full JML lifecycle — Joiner, Mover, Leaver — automated via Python scripts |
+| | Req 8.2.6 | Inactive account removal | `kc_deprovision.py --audit-inactive --days 90` flags accounts only; `--disable` is a separate step; basis is live-session `lastAccess` or `createdTimestamp` |
+| | Req 8.3.4 | Lockout policy | 5 failures → 30-minute lockout enforced at realm level (see Known Limitations) |
+| | Req 8.2.5 | Access revocation for terminated users | `kc_deprovision.py --disable` disables the account and revokes active sessions in the same run |
+| | Req 8.4.2 | MFA for CDE access | `CONFIGURE_TOTP` required action; MFA enrollment required by configuration at CDE-scoped login |
+| | Req 10.2 | Audit log events | Keycloak login events ingested to `iam_audit.access_events` and admin events to `iam_audit.provisioning_log` via `kc_db_ingest.py` |
+| **NIST SP 800-53 r5** | AC-2 | Account Management | Joiner and Leaver automated via Python scripts; Mover is manual |
 | | AC-3(3) | Mandatory Access Control | SELinux enforcing mode adds MAC layer above DAC on RHEL 10 host |
-| | IA-2 | Identification and Authentication | Unique identity per user; OIDC + SAML federation; TOTP MFA enforcement |
-| | IA-2(12) | Acceptance of PIV Credentials | PKCE on OIDC client eliminates authorization code interception |
-| | IA-5 | Authenticator Management | TOTP enrollment enforced; cannot be bypassed; rotation of TOTP seeds on re-enrollment |
-| | AU-2 | Event Logging | Keycloak Admin Events API → PostgreSQL `iam_audit` schema; seven compliance queries |
+| | IA-2 | Identification and Authentication | Unique identity per user; OIDC + SAML federation; TOTP MFA enforcement; PKCE on the OIDC client mitigates authorization code interception |
+| | IA-5 | Authenticator Management | TOTP enrollment required through `CONFIGURE_TOTP`; first-login enrollment observed live |
+| | AU-2 | Event Logging | Keycloak login events, admin events and session snapshots → PostgreSQL `iam_audit` schema; seven compliance queries |
 | | SC-8 | Transmission Confidentiality | TLS enforced; HTTP listener disabled; SAN binding verified |
-| **SOX ITGC** | CC6.1 | Logical Access | RBAC role assignment at provisioning; access review CSV artifacts for audit cycle |
+| **SOC 2** | CC6.1 | Logical Access | RBAC role assignment at provisioning; access review CSV artifacts for audit cycle |
 | | CC6.3 | Access Removal | Leaver workflow — session revocation + account disable in single automated execution |
 | **ISO 27001:2022** | A.5.16 | Identity Management | Unique user IDs enforced; JML lifecycle automation eliminates manual provisioning gaps |
 | | A.8.5 | Secure Authentication | TOTP MFA + PKCE + brute-force lockout — layered authentication controls |
 
 > **QSA Evidence Pointer:** Primary audit artifacts for this project:
-> - `data/reports/access_review_YYYYMMDD.csv` — periodic access review artifact; maps to Req 7.2.4
-> - `data/reports/mfa_status_YYYYMMDD.csv` — MFA enrollment status per user; maps to Req 8.4.2
-> - `data/reports/inactive_users_YYYYMMDD.csv` — accounts flagged for deprovisioning; maps to Req 8.2.6
+> - `sql/kc_audit_queries.sql` query 6 (SOX quarterly access review) — periodic access review artifact; maps to Req 7.2.4
+> - `data/reports/01_users_summary.csv`, `02_active_sessions.csv`, `03_login_events.csv`, `04_admin_events.csv` — written by `kc_audit.py` with fixed names and overwritten on each run
+> - `kc_deprovision.py --audit-inactive` console output — accounts flagged for deprovisioning; maps to Req 8.2.6 (no file is written)
+> - MFA status — no report file; the Verification section prints `requiredActions` per user; maps to Req 8.4.2
 > - `iam_audit.access_events` PostgreSQL table — authentication event log; maps to Req 10.2
 > - `sql/kc_audit_queries.sql` — seven compliance queries executable against live data
 
@@ -194,12 +194,21 @@ Compliance controls: PCI DSS v4.0 Req 8.2 · Req 8.3 · Req 8.4 · Req 8.6 · Re
 | Limitation | Current State | Production Remediation |
 |---|---|---|
 | TOTP vs phishing-resistant MFA | TOTP — phishable via real-time proxy attack | FIDO2 / passkey (WebAuthn) enforcement; authenticator assurance level AAL3 |
-| Manual realm seeding | Three identities seeded via `kc_provision.py` | SCIM provisioning from HR system of record; automatic JML trigger on HR event |
+| Manual realm creation and seeding | Realm created by hand in the admin console and not re-tested from a clean state; three identities seeded via `kc_provision.py` | SCIM provisioning from HR system of record; automatic JML trigger on HR event |
 | Single Keycloak node | Single Podman container — no HA | Keycloak Operator on OpenShift or Kubernetes; active-active cluster with external PostgreSQL |
-| Self-signed TLS | Browser certificate warning on admin console | PKI-issued certificate via internal CA or Let's Encrypt with automated renewal |
-| Local audit schema | `iam_audit` co-located with Keycloak backend | Dedicated audit database with read-replica; row-level security; shipping to P3 data lake |
-| No SIEM integration | Auth events in PostgreSQL only | Ship `iam_audit.access_events` to shared P3 S3 data lake — makes Keycloak auth events queryable alongside Okta and CloudTrail via Athena |
-| Mover workflow | Manual role reassignment via `kc_deprovision.py` + `kc_provision.py` | Automated role transition triggered by HR attribute change via SCIM |
+| Self-signed TLS | Browser certificate warning on admin console; server certificate expires 2027-06-02 (CA 2031-06-01) | PKI-issued certificate via internal CA or Let's Encrypt with automated renewal |
+| Local audit schema | `iam_audit` co-located with Keycloak backend | Dedicated audit database with read-replica; row-level security; forwarding to a central log store |
+| No SIEM integration | Auth events in PostgreSQL only; shipping to a shared data lake is deferred | Ship `iam_audit.access_events` to a central log store or SIEM so Keycloak auth events are queryable alongside other identity and cloud logs |
+| Mover workflow | Manual: no script changes roles (`kc_provision.py` skips users that exist); role changes are made in the admin console | Automated role transition triggered by HR attribute change via SCIM |
+| Account lockout | 5 failures lock the user for 30 minutes (`waitIncrementSeconds` and `maxFailureWaitSeconds` are 1800). In a live test `alice.finance` and `bob.admin` were locked after 5 failures, `bob.admin` was still locked 20 minutes after the last failure, and the lock had cleared by 33 minutes; the exact unlock time was not measured. Deliberate failed logins can lock out a known user. The login page does not show the lock. | Secondary controls such as IP throttling or CAPTCHA; login page that reports the lock to the user |
+| MFA coverage | The master-realm admin used by `kc_config.py` has no MFA from these scripts; `enforce_totp.py` skips a user named `admin`; PCI DSS Req 8.4.1 is not checked; skipping the first-login enrollment screen was not tested. | MFA on all administrative access; automated check of administrator MFA state |
+| OIDC client grant types | `oidc-web-app` also enables direct access grants, service accounts and authorization services; PKCE and the OTP step that `kc_provision.py` adds (in the `browser` flow) apply to the browser authorization-code flow | Enable only the grant types each client needs; require MFA in every flow that issues tokens |
+| Seeded passwords | `kc_provision.py` sets the initial password of each seeded user from a literal in the source; lab use only | Generated or IdP-managed credentials; no credentials in source |
+| Event source IPs | Events record Podman network addresses as client IPs | Reverse proxy or load balancer that forwards the client address, with trusted proxy headers in Keycloak |
+| Unpinned versions | `requirements.txt` holds version floors; the Quick Start uses the floating `postgres:16` tag | Pinned and hash-checked dependencies; image digests |
+| Event retention | Keycloak login and admin events expire after 7 days (`eventsExpiration` and `adminEventsExpiration` are 604800 in `config/fintech-lab-export.json`) | Retention set by the audit policy, with events archived outside Keycloak |
+| Ingestion re-runs | `kc_db_ingest.py` reads the first 500 events and first 200 admin events the API returns, with no cursor, and inserts them again on each run; no unique constraint exists, so `ON CONFLICT DO NOTHING` never fires | Idempotent ingestion keyed on a unique event identifier with incremental time windows |
+| Ingestion field mapping | `provisioning_log.target_username` is the last segment of the admin event resource path (a user ID or `realm`), `target_role` holds the Keycloak resource type (so query 5 cannot match role names), `access_events.pci_scope` is always true and `LOGOUT` events are stored with outcome `FAILURE` | Field mapping reviewed against each SQL query |
 
 ---
 
@@ -207,7 +216,7 @@ Compliance controls: PCI DSS v4.0 Req 8.2 · Req 8.3 · Req 8.4 · Req 8.6 · Re
 
 P1 generates structured identity lifecycle events — provisioning, MFA enrollment, authentication failures, session revocations, and access reviews — stored in the `iam_audit` PostgreSQL schema. In a future iteration, this feeds an **AI-assisted identity hygiene monitoring layer** that:
 - Builds **per-identity behavioral baselines** — flagging provisioning anomalies, unusual role accumulation, and MFA enrollment gaps as risk signals rather than binary compliant / non-compliant
-- Enables **SIEM cross-correlation** by shipping `iam_audit.access_events` to the P3 S3 data lake — Keycloak auth failures become correlatable with Okta failures, IAM escalation paths (P4), and Config drift (GRC P2) on the same identity via Athena
+- **SIEM cross-correlation** is deferred; shipping `iam_audit.access_events` to the P3 S3 data lake is not implemented. It would make Keycloak auth failures correlatable with Okta failures, IAM escalation paths (P4), and Config drift (GRC P2) on the same identity via Athena
 - Connects directly to GRC P1 — the `fintech-lab` realm users certified in GRC P1 are the same identities provisioned here; historical provisioning data enriches Bedrock certification decisions with lifecycle context
 
 *Platform trajectory: GRC Engineering → Cloud Security Engineering → AI Security Engineering*
@@ -221,6 +230,7 @@ P1 generates structured identity lifecycle events — provisioning, MFA enrollme
 - Podman 5.x
 - Python 3.12+
 - OpenSSL 3.x
+- `psql` (PostgreSQL client)
 
 ```bash
 # 1. Clone
@@ -246,6 +256,8 @@ EOF
 openssl x509 -req -days 365 -in keycloak.csr \
   -CA ca.crt -CAkey ca.key -CAcreateserial \
   -out keycloak.crt -extfile san.ext -extensions SAN
+cd ..
+mkdir -p data/pgdata
 
 # 4. Start stack
 podman network create keycloak-net
@@ -255,10 +267,10 @@ podman run -d --name kc-postgres --network keycloak-net \
   -e POSTGRES_DB=${PG_DB} -e POSTGRES_USER=${PG_USER} \
   -e POSTGRES_PASSWORD=${PG_PASSWORD} \
   -v ./data/pgdata:/var/lib/postgresql/data:Z \
-  -p 5432:5432 docker.io/postgres:16
+  -p 127.0.0.1:5432:5432 docker.io/postgres:16
 
 podman run -d --name keycloak --network keycloak-net \
-  -p 8443:8443 -p 9000:9000 \
+  -p 127.0.0.1:8443:8443 -p 127.0.0.1:9000:9000 \
   -e KC_BOOTSTRAP_ADMIN_USERNAME=${KC_ADMIN_USER} \
   -e KC_BOOTSTRAP_ADMIN_PASSWORD=${KC_ADMIN_PASSWORD} \
   -e KC_DB=postgres \
@@ -275,11 +287,19 @@ podman run -d --name keycloak --network keycloak-net \
   quay.io/keycloak/keycloak:26.2.4 start
 
 # 5. Install Python dependencies
-pip3 install python-keycloak requests python-dotenv psycopg2-binary --user
+pip3 install -r requirements.txt
 
-# 6. Provision fintech-lab realm
+# 6. Create the fintech-lab realm manually
+# Sign in to the admin console at https://127.0.0.1:8443 and create a realm named fintech-lab
+
+# 7. Provision roles, clients and users
 python3 scripts/kc_provision.py
+
+# 8. Create the iam_audit schema (run once, in a database with no iam_audit schema)
+psql -h 127.0.0.1 -U ${PG_USER} -d ${PG_DB} -f sql/kc_audit_schema.sql
 ```
+
+No script creates the realm (see Known Limitations). On RHEL 10, Firefox resolved `localhost` to `::1` first while the containers publish IPv4 only; open the admin console at `https://127.0.0.1:8443`. Running the schema file a second time fails because the schema already exists.
 
 ---
 
@@ -309,9 +329,9 @@ ls -la data/reports/
 python3 scripts/kc_db_ingest.py
 
 # Run compliance SQL queries
-psql -U ${PG_USER} -d ${PG_DB} -f sql/kc_audit_queries.sql
+psql -h 127.0.0.1 -U ${PG_USER} -d ${PG_DB} -f sql/kc_audit_queries.sql
 
-# Run hardening check
+# Apply hardening and log checks (uses sudo; changes firewalld and sysctl settings)
 bash scripts/harden_keycloak.sh
 ```
 
@@ -328,11 +348,12 @@ keycloak-iam-lab/
 │   ├── kc_deprovision.py       # Leaver workflow — disable · session revoke · inactive audit
 │   ├── kc_db_ingest.py         # Keycloak events → PostgreSQL iam_audit schema
 │   ├── enforce_totp.py         # Re-enforces CONFIGURE_TOTP on pre-existing users; kc_provision.py sets it at creation for new ones
-│   └── harden_keycloak.sh      # CIS RHEL 10 hardening — sysctl · firewalld · SELinux
+│   └── harden_keycloak.sh      # sysctl settings · firewalld · TLS and SELinux logging (uses sudo)
 ├── sql/
-│   └── kc_audit_queries.sql    # 7 compliance SQL queries — MFA · inactive · RBAC · auth events
+│   ├── kc_audit_schema.sql     # iam_audit schema, structure only (3 tables)
+│   └── kc_audit_queries.sql    # 7 compliance SQL queries — auth events · privileged activity · sessions · SoD · access review
 ├── config/
-│   └── fintech-lab-export.json # Realm configuration export — OIDC · SAML · RBAC · MFA
+│   └── fintech-lab-export.json # Realm settings export — no users, clients or roles; rewritten by kc_provision.py
 ├── certs/
 │   ├── ca.crt                  # Self-signed CA certificate (committed — public cert only)
 │   ├── keycloak.crt            # Server TLS certificate (committed — public cert only)
@@ -350,7 +371,7 @@ keycloak-iam-lab/
 ├── .gitignore
 ├── requirements.txt
 ├── COMPLIANCE.md               # 52 controls — PCI DSS · SOX · ISO 27001 · NIST · CIS RHEL 10
-├── THREAT_MODEL.md             # Expanded threat model — maps to PCI DSS Req 12.2
+├── THREAT_MODEL.md             # Expanded threat model — maps to PCI DSS Req 12.3
 ├── SECURITY_PLUS.md            # CompTIA Security+ SY0-701 domain mapping
 ├── PLATFORM.md                 # ReneeBuilds platform architecture overview
 ├── SESSION_JOURNAL.md          # Build log — engineering journal
@@ -369,7 +390,7 @@ keycloak-iam-lab/
 - `data/pgdata/` — live PostgreSQL volume excluded; contains credential and event data
 - `data/reports/` — audit CSV artifacts excluded; may contain identity data
 - Keycloak `start` mode (not `start-dev`) — production hardening enforced at container level
-- All containers run non-privileged via Podman rootless mode
+- The `kc-postgres` and `keycloak` containers in the Quick Start run without `--privileged`
 
 ---
 
@@ -377,9 +398,9 @@ keycloak-iam-lab/
 
 | Project | Repo | Relationship |
 |---|---|---|
-| P2 — PAM Simulation | [ReneeBuildsTech/pam-sim](https://github.com/ReneeBuildsTech/pam-sim) | Downstream — P1 establishes identity layer; P2 adds privileged credential vaulting |
-| GRC P1 — Access Certification | [ReneeBuildsTech/grc-access-cert](https://github.com/ReneeBuildsTech/grc-access-cert) | Downstream — `fintech-lab` realm users provisioned here are the identities certified in GRC P1 |
-| SC-300 — Multi-Cloud Identity Governance | In progress | Successor — `fintech-lab` Keycloak realm evolves into `fintech-lab` Entra ID tenant; JML patterns introduced here scale to multi-cloud |
+| P2 — PAM Simulation | ReneeBuildsTech/pam-sim | Downstream — P1 establishes identity layer; P2 adds privileged credential vaulting |
+| GRC P1 — Access Certification | ReneeBuildsTech/grc-access-ai | Downstream — `fintech-lab` realm users provisioned here are the identities certified in GRC P1 |
+| MIG (multicloud-identity-governance) | ReneeBuildsTech/multicloud-identity-governance | Successor — Entra ID tenant work is deferred (ADR-006 in that repository) |
 
 - **Author:** [ReneeBuilds.com](https://reneebuilds.com)
 - **License:** [MIT](LICENSE.md)
