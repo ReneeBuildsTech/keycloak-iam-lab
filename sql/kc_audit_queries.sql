@@ -5,7 +5,7 @@
 SET search_path TO iam_audit, public;
 
 -- QUERY 1: All login failures in last 24 hours
--- PCI DSS Req 10.2.4
+-- PCI DSS Req 10.2.1.4
 SELECT
     event_time, username, ip_address, event_type, error_detail
 FROM iam_audit.access_events
