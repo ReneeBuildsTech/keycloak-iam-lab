@@ -112,7 +112,7 @@ Compliance controls: PCI DSS v4.0 Req 8.2 · Req 8.3 · Req 8.4 · Req 10.2 · N
 - **Audit reporter** (`scripts/kc_audit.py`) — queries the Keycloak Admin API for users with roles, active sessions, login events and admin events; writes `01_users_summary.csv`, `02_active_sessions.csv`, `03_login_events.csv` and `04_admin_events.csv` to `data/reports/` (fixed names, overwritten on each run).
 - **Leaver workflow** (`scripts/kc_deprovision.py`) — `--disable` disables an account and revokes its active sessions; `--remove` deletes it after a confirmation prompt; `--audit-inactive --days 90` only reports, using live-session `lastAccess` or `createdTimestamp` and not login history. The script does not write to `iam_audit`; the resulting admin events are ingested by `kc_db_ingest.py`. If the account is already disabled, the script exits before revoking sessions.
 - **DB ingestor** (`scripts/kc_db_ingest.py`) — polls the Keycloak Admin API in batch: login events (first 500 events returned, filtered to `LOGIN`, `LOGIN_ERROR`, `LOGOUT`) to `iam_audit.access_events`; admin events (first 200 returned, filtered to resource types `USER` and `REALM_ROLE_MAPPING`) to `iam_audit.provisioning_log`; current sessions to `iam_audit.session_snapshots`. Re-runs insert duplicate rows (see Known Limitations).
-- **Compliance SQL** (`sql/kc_audit_queries.sql`) — seven queries: login failures in the last 24 hours; users with 5 or more failures in the last hour; privileged account activity; PCI-scope users with active sessions; segregation of duties; SOX quarterly access review; daily authentication summary.
+- **Compliance SQL** (`sql/kc_audit_queries.sql`) — seven queries: login failures in the last 24 hours; users with 5 or more failures in the last hour; privileged account activity; PCI-scope users with active sessions; segregation of duties; quarterly access review report; daily authentication summary.
 - **Hardening script** (`scripts/harden_keycloak.sh`) — uses `sudo` to enable `firewalld`, open `8443/tcp` and write seven `sysctl` settings; logs certificate days remaining, the HTTPS response code, the Keycloak container privileged flag and the SELinux mode (warns when not Enforcing, does not change it). It runs no CIS benchmark check.
 
 ---
@@ -180,7 +180,7 @@ Compliance controls: PCI DSS v4.0 Req 8.2 · Req 8.3 · Req 8.4 · Req 10.2 · N
 | | A.8.5 | Secure Authentication | TOTP MFA + PKCE + brute-force lockout — layered authentication controls |
 
 > **QSA Evidence Pointer:** Primary audit artifacts for this project:
-> - `sql/kc_audit_queries.sql` query 6 (SOX quarterly access review) — periodic access review artifact; maps to Req 7.2.4
+> - `sql/kc_audit_queries.sql` query 6 (quarterly access review report) — periodic access review artifact; maps to Req 7.2.4
 > - `data/reports/01_users_summary.csv`, `02_active_sessions.csv`, `03_login_events.csv`, `04_admin_events.csv` — written by `kc_audit.py` with fixed names and overwritten on each run
 > - `kc_deprovision.py --audit-inactive` console output — accounts flagged for deprovisioning; maps to Req 8.2.6 (no file is written)
 > - MFA status — no report file; the Verification section prints `requiredActions` per user; maps to Req 8.4.2
@@ -200,7 +200,7 @@ Compliance controls: PCI DSS v4.0 Req 8.2 · Req 8.3 · Req 8.4 · Req 10.2 · N
 | Local audit schema | `iam_audit` co-located with Keycloak backend | Dedicated audit database with read-replica; row-level security; forwarding to a central log store |
 | No SIEM integration | Auth events in PostgreSQL only; shipping to a shared data lake is deferred | Ship `iam_audit.access_events` to a central log store or SIEM so Keycloak auth events are queryable alongside other identity and cloud logs |
 | Mover workflow | Manual: no script changes roles (`kc_provision.py` skips users that exist); role changes are made in the admin console | Automated role transition triggered by HR attribute change via SCIM |
-| Account lockout | 5 failures lock the user for 30 minutes (`waitIncrementSeconds` and `maxFailureWaitSeconds` are 1800). In a live test `alice.finance` and `bob.admin` were locked after 5 failures, `bob.admin` was still locked 20 minutes after the last failure, and the lock had cleared by 33 minutes; the exact unlock time was not measured. Deliberate failed logins can lock out a known user. The login page does not show the lock. | Secondary controls such as IP throttling or CAPTCHA; login page that reports the lock to the user |
+| Account lockout | 5 failures lock the user; the lockout is configured for 30 minutes (`waitIncrementSeconds` and `maxFailureWaitSeconds` are 1800). In a live test `alice.finance` and `bob.admin` were locked after 5 failures, `bob.admin` was still locked 20 minutes after the last failure, and the lock had cleared by 33 minutes; the exact unlock time was not measured. Deliberate failed logins can lock out a known user. The login page does not show the lock. | Secondary controls such as IP throttling or CAPTCHA; login page that reports the lock to the user |
 | MFA coverage | The master-realm admin used by `kc_config.py` has no MFA from these scripts; `enforce_totp.py` skips a user named `admin`; PCI DSS Req 8.4.1 is not checked; skipping the first-login enrollment screen was not tested. | MFA on all administrative access; automated check of administrator MFA state |
 | OIDC client grant types | `oidc-web-app` also enables direct access grants, service accounts and authorization services; PKCE and the OTP step that `kc_provision.py` adds (in the `browser` flow) apply to the browser authorization-code flow | Enable only the grant types each client needs; require MFA in every flow that issues tokens |
 | Seeded passwords | `kc_provision.py` sets the initial password of each seeded user from a literal in the source; lab use only | Generated or IdP-managed credentials; no credentials in source |
@@ -370,7 +370,7 @@ keycloak-iam-lab/
 ├── .env.example                # Safe config template — no secrets
 ├── .gitignore
 ├── requirements.txt
-├── COMPLIANCE.md               # 52 controls — PCI DSS · SOX · ISO 27001 · NIST · CIS RHEL 10
+├── COMPLIANCE.md               # 52 controls — PCI DSS · SOC 2 · ISO 27001 · NIST · CIS RHEL 10
 ├── THREAT_MODEL.md             # Expanded threat model — maps to PCI DSS Req 12.3
 ├── SECURITY_PLUS.md            # CompTIA Security+ SY0-701 domain mapping
 ├── PLATFORM.md                 # ReneeBuilds platform architecture overview
