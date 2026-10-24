@@ -33,7 +33,7 @@ This is not a tutorial deployment. Every configuration decision — PKCE on the 
 - MFA bypass — `CONFIGURE_TOTP` required action set at creation plus an OTP step in the `browser` flow; observed live: the first login of a seeded user presents the authenticator setup screen and later logins prompt for a one-time code (see Known Limitations)
 - Session hijack after leaver — `kc_deprovision.py` revokes all active sessions at deprovisioning; not just account disable
 
-**Detection boundary:** P1 records Keycloak login events, admin events and session snapshots in PostgreSQL for batch reporting with on-demand SQL queries. It does not provide real-time alerting; alerting on authentication failures is deferred.
+**Detection boundary:** P1 records Keycloak login events, admin events and session snapshots in PostgreSQL for batch reporting with on-demand SQL queries. It does not provide real-time alerting on identity events; alerting on authentication failures is deferred.
 
 **Out of scope:** Privileged credential vaulting (P2), real-time auth failure alerting (deferred), and AI-assisted access certification (GRC P1). P1 establishes the identity substrate that all three extend.
 
@@ -195,7 +195,7 @@ Compliance controls: PCI DSS v4.0 Req 8.2 · Req 8.3 · Req 8.4 · Req 10.2 · N
 |---|---|---|
 | TOTP vs phishing-resistant MFA | TOTP — phishable via real-time proxy attack | FIDO2 / passkey (WebAuthn) enforcement; authenticator assurance level AAL3 |
 | Manual realm creation and seeding | Realm created by hand in the admin console and not re-tested from a clean state; three identities seeded via `kc_provision.py` | SCIM provisioning from HR system of record; automatic JML trigger on HR event |
-| Single Keycloak node | Single Podman container — no HA | Keycloak Operator on OpenShift or Kubernetes; active-active cluster with external PostgreSQL |
+| Single Keycloak node | Single Podman container — no HA; the Operator-managed Keycloak in `k8s/keycloak/keycloak-cr.yaml` also sets `instances: 1` | Keycloak Operator on OpenShift or Kubernetes; active-active cluster with external PostgreSQL |
 | Self-signed TLS | Browser certificate warning on admin console; server certificate expires 2027-06-02 (CA 2031-06-01) | PKI-issued certificate via internal CA or Let's Encrypt with automated renewal |
 | Local audit schema | `iam_audit` co-located with Keycloak backend | Dedicated audit database with read-replica; row-level security; forwarding to a central log store |
 | No SIEM integration | Auth events in PostgreSQL only; shipping to a shared data lake is deferred | Ship `iam_audit.access_events` to a central log store or SIEM so Keycloak auth events are queryable alongside other identity and cloud logs |
@@ -209,6 +209,13 @@ Compliance controls: PCI DSS v4.0 Req 8.2 · Req 8.3 · Req 8.4 · Req 10.2 · N
 | Event retention | Keycloak login and admin events expire after 7 days (`eventsExpiration` and `adminEventsExpiration` are 604800 in `config/fintech-lab-export.json`) | Retention set by the audit policy, with events archived outside Keycloak |
 | Ingestion re-runs | `kc_db_ingest.py` reads the first 500 events and first 200 admin events the API returns, with no cursor, and inserts them again on each run; no unique constraint exists, so `ON CONFLICT DO NOTHING` never fires | Idempotent ingestion keyed on a unique event identifier with incremental time windows |
 | Ingestion field mapping | `provisioning_log.target_username` is the last segment of the admin event resource path (a user ID or `realm`), `target_role` holds the Keycloak resource type (so query 5 cannot match role names), `access_events.pci_scope` is always true and `LOGOUT` events are stored with outcome `FAILURE` | Field mapping reviewed against each SQL query |
+| Pod security settings in `k8s/` | Only the `grafana` `Deployment` sets a `securityContext` (`fsGroup: 472`); no manifest in `k8s/` sets `runAsNonRoot`, `readOnlyRootFilesystem` or `allowPrivilegeEscalation` | `securityContext` with `runAsNonRoot`, `readOnlyRootFilesystem` and `allowPrivilegeEscalation: false` on each workload |
+| Kubernetes image pinning | The 7 images in `k8s/` carry version tags (for example `quay.io/keycloak/keycloak:26.2.4`) and none is pinned by digest | Image digests |
+| Static AWS credentials for Alertmanager | `k8s/secrets.env.example` names `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` for the SNS receiver, held in a Kubernetes `Secret`; its comments give the reason as no OIDC federation on the single-node, non-EKS cluster | Short-lived credentials from workload identity where the cluster supports it |
+| Infrastructure alerts only | `k8s/prometheus/rules-configmap.yaml` holds one rule, `PodCrashLooping`, limited to the `keycloak` namespace, and `k8s/alertmanager/configmap.yaml` has one receiver, `sns-infra-alerts`; no rule or receiver covers Keycloak failed logins or lockouts | Alert rules on Keycloak identity events, such as repeated login failures and lockouts |
+| Alertmanager shared with the `grc-p1` namespace | `k8s/alertmanager/configmap.yaml` and `k8s/alertmanager/network-policy.yaml` describe one Alertmanager in the `keycloak` namespace whose network policy allows ingress from a Prometheus in the `grc-p1` namespace; the manifests for that Prometheus and the live cluster are not in this repository, so the sharing is not checked here | Alerting owned and documented in one place |
+| Jenkins container settings | `jenkins/run.sh` starts the container with `--userns=keep-id`, `--group-add keep-groups`, `--security-opt label=disable` and `--network=host`, and mounts the Podman socket and `/run/k3s/containerd/containerd.sock`; `jenkins/containerd/config-v3.toml.tmpl` carries `enable_selinux = false` from the k3s-generated config it copies; the build log (2026-08-21) records the containerd socket as equivalent to root on the node | Build agents without host socket mounts |
+| Traefik ingress path to Keycloak | `k8s/README.md` (section "Known gaps carried forward") and `docs/WAVE2_BUILD_LOG.md` record `500` responses through the Traefik ingress path because the certificate SAN does not cover the pod IP that Traefik connects to; `k8s/README.md` lists it as open as of 2026-08-20 | A certificate with a SAN that Traefik can validate, such as a Service DNS name or a wildcard, or TLS terminated differently at Traefik |
 
 ---
 
