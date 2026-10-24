@@ -99,7 +99,7 @@ MFA:       TOTP (SHA1 · 6-digit · 30s · CONFIGURE_TOTP required action)
 OS:        RHEL 10 · SELinux enforcing · firewalld · Podman containers without --privileged
 ```
 
-Compliance controls: PCI DSS v4.0 Req 8.2 · Req 8.3 · Req 8.4 · Req 8.6 · Req 10.2 · NIST AC-2 · IA-2 · IA-5 · AU-2
+Compliance controls: PCI DSS v4.0 Req 8.2 · Req 8.3 · Req 8.4 · Req 10.2 · NIST AC-2 · IA-2 · IA-5 · AU-2
 
 ---
 

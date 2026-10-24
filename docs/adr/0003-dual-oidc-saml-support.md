@@ -12,7 +12,7 @@ Configure the `fintech-lab` realm with two clients: `oidc-web-app` (OIDC, PKCE r
 
 ## Consequences
 
-- One realm, one set of identities, one MFA/lockout policy enforced consistently regardless of which protocol a given relying-party integration uses — closer to how a real enterprise IdP is actually configured than a protocol-specific toy example.
-- PKCE is required on the OIDC client specifically to eliminate authorization-code interception risk (NIST IA-2(12)) — a deliberate hardening choice, not the OIDC library's default.
-- Maintaining two client configurations (and two sets of realm-export JSON, two integration test paths conceptually) is more surface area than a single-protocol project — accepted as the cost of demonstrating the more realistic scenario.
-- `config/fintech-lab-export.json` is the single source of truth for both client configs, keeping the dual-protocol setup in one reviewable file rather than scattered across separate exports.
+- One realm, one set of identities and one realm-level lockout policy for both clients; the OTP step is required in the browser flow only — closer to how a real enterprise IdP is actually configured than a protocol-specific toy example.
+- PKCE is required on the OIDC client specifically to mitigate authorization-code interception risk — a deliberate hardening choice, not the OIDC library's default.
+- Maintaining two client configurations (two client definitions in `scripts/kc_provision.py` and two integration test paths conceptually) is more surface area than a single-protocol project — accepted as the cost of demonstrating the more realistic scenario.
+- `scripts/kc_provision.py` (`OIDC_CLIENT`, `SAML_CLIENT`) is the source of truth for both client configurations; `config/fintech-lab-export.json` is a realm-settings export and holds no clients.

@@ -11,34 +11,34 @@
 |---|---|---|
 | 7.2.1 | Least privilege access control | Roles: `finance-analyst` (read), `finance-admin` (write), `audit-viewer` (read-only audit) |
 | 7.2.2 | Privileged account controls | `finance-admin` flagged with `privileged_user=true` attribute |
-| 7.3.1 | Access review | `kc_audit.py` generates quarterly access review CSV (`01_users_summary.csv`) |
+| 7.2.4 | Access review | `kc_audit.py` generates quarterly access review CSV (`01_users_summary.csv`) |
 | 8.2.1 | Unique user IDs | All users provisioned with unique username + `employee_id` attribute |
-| 8.2.4 | Inactive accounts removed within 90 days | `kc_deprovision.py --audit-inactive --days 90` |
-| 8.2.6 | Disable terminated user accounts immediately | `kc_deprovision.py --disable <username>` revokes sessions instantly |
-| 8.2.8 | Session idle timeout ≤15 minutes | `ssoSessionIdleTimeout=1800s`, SQL Query 4 detects violations |
-| 8.3.4 | Account lockout after failed attempts | Brute-force protection: 5 failures → 15 min lockout |
-| 8.6.1 | MFA for all accounts | TOTP policy configured (SHA1, 6 digits, 30s) |
+| 8.2.5 | Access for terminated users immediately revoked | `kc_deprovision.py --disable` disables the account and revokes its active sessions in the same run; it is run manually per termination; an account that is already disabled returns before session revocation |
+| 8.2.6 | Inactive accounts removed or disabled within 90 days | `kc_deprovision.py --audit-inactive --days 90` reports accounts whose newest live-session `lastAccess` (or `createdTimestamp`) is older than 90 days; it does not disable or remove them (`--disable` is a separate step) |
+| 8.2.8 | Re-authentication after 15 minutes idle | Gap: realm `ssoSessionIdleTimeout` is 1800 seconds (30 minutes), above the 15-minute figure; `oidc-web-app` sets `client.session.idle.timeout` to 900 seconds (not tested live). SQL Query 4 flags stored session snapshots whose last access is more than 15 minutes old |
+| 8.3.4 | Account lockout after failed attempts | Brute-force protection: 5 failures → lockout configured for 30 minutes (`failureFactor` 5; `waitIncrementSeconds` and `maxFailureWaitSeconds` 1800). Per Keycloak's documented brute-force logic, failures less than `quickLoginCheckMilliSeconds` (1000 ms) apart before the fifth failure can lock the account for `minimumQuickLoginWaitSeconds` (60 s); that path was not tested live |
+| 8.4.2 | MFA for all access into the CDE | `CONFIGURE_TOTP` required action at user creation and OTP step required in the browser flow; TOTP policy SHA1, 6 digits, 30s. Not applied to the master-realm admin used by the scripts or to direct access grants |
 | 10.2.1 | Audit log — login events | `kc_audit.py` captures LOGIN, LOGIN_ERROR, LOGOUT events |
 | 10.2.4 | Audit log — invalid access attempts | SQL Query 1: login failures last 24h |
-| 10.2.5 | Audit log — privileged user actions | SQL Query 3: provisioning log, admin events CSV |
-| 10.5.1 | Retain audit logs ≥12 months | `eventsExpiration=604800` (7 days active); extend via PostgreSQL archival |
-| 10.6.1 | Protect audit logs from modification | Log permissions: `chmod 600`; PostgreSQL GRANT controls |
-| 6.5.1 | TLS for all data in transit | Keycloak HTTPS on port 8443; self-signed CA; HTTP disabled |
-| 1.3.1 | Restrict inbound traffic | `firewalld`: 8443 open; 5432/9000 localhost-only |
+| 10.2.1.5 | Audit log: changes to identification and authentication credentials (account creation, privilege elevation) | SQL Query 3: provisioning log, admin events CSV |
+| 10.5.1 | Audit log retention: 12 months, 3 months immediately available | Gap: Keycloak `eventsExpiration` and `adminEventsExpiration` are 604800 seconds (7 days). `kc_db_ingest.py` copies events into `iam_audit` in batch (first 500 login events and first 200 admin events per run); the repo has no archival or retention job |
+| 10.3 | Protection of audit logs | `chmod 600` on `logs/hardening.log` (`harden_keycloak.sh:66`); access to `iam_audit` depends on PostgreSQL credentials (no GRANT statements in `sql/kc_audit_schema.sql`); no tamper-evidence mechanism (see THREAT_MODEL.md) |
+| 4.2.1 | Strong cryptography for data in transit | Keycloak HTTPS on port 8443; self-signed CA; HTTP disabled |
+| 1.3.1 | Restrict inbound traffic | Per the README run commands, 8443, 9000 and 5432 are published on `127.0.0.1` only. `harden_keycloak.sh` enables firewalld, removes the `http` service and adds 8443/tcp; it leaves other firewall rules untouched, and the host firewall reflects other lab projects |
 
 ---
 
-## SOX ITGC (IT General Controls)
+## SOC 2 Trust Services Criteria
 
 | Control | Description | Implementation |
 |---|---|---|
-| CC6.1 | Logical access controls | Realm roles enforce least privilege; OIDC client scopes limit token claims |
-| CC6.2 | New user provisioning | `kc_provision.py` Joiner workflow with mandatory role assignment and attribute tagging |
+| CC6.1 | Logical access security | Realm roles enforce least privilege; OIDC client scopes limit token claims |
+| CC6.2 | Registration and authorization of new users | `kc_provision.py` Joiner workflow with role assignment and attribute tagging; the script has no approval step |
 | CC6.3 | Access removal on termination | `kc_deprovision.py` Leaver workflow — disable + session revocation |
-| CC6.6 | Restriction of privileged access | `finance-admin` isolated role; `privileged_user` attribute tracked in audit |
-| CC7.1 | System monitoring | Admin events enabled; `adminEventsDetailsEnabled=true` |
-| CC7.2 | Anomaly review | `kc_audit.py` generates login event and admin event reports |
-| CC7.3 | Incident response | Brute-force lockout automated; audit trail preserved in PostgreSQL |
+| CC6.1 | Restriction of privileged access | `finance-admin` isolated role; `privileged_user` attribute tracked in audit |
+| CC7.1 | Detection of configuration changes | Admin events enabled (`adminEventsEnabled`, `adminEventsDetailsEnabled`) record realm changes; ingestion is batch and there is no alerting |
+| CC7.2 | Monitoring for anomalies and security events | `kc_audit.py` generates on-demand login event and admin event reports; no alerting |
+| CC7.3 | Evaluation of security events | SQL Query 2 reports repeated login failures for manual evaluation; brute-force lockout is configured (5 failures, 30 minutes); events are stored in PostgreSQL by batch ingestion |
 
 ---
 
@@ -62,14 +62,14 @@
 | Control | Family | Description | Implementation |
 |---|---|---|---|
 | AC-2 | Access Control | Account management | `kc_provision.py` Joiner + `kc_deprovision.py` Leaver workflows |
-| AC-2(j) | Access Control | Account termination | `kc_deprovision.py --remove` deletes account and revokes all sessions |
+| AC-2 | Access Control | Account termination | `kc_deprovision.py --remove` deletes account and revokes all sessions |
 | AC-3 | Access Control | Access enforcement | RBAC via Keycloak realm roles + client scopes |
-| AC-7 | Access Control | Unsuccessful login attempts | Brute-force: 5 attempts → lockout |
+| AC-7 | Access Control | Unsuccessful login attempts | Brute-force: 5 failures → lockout configured for 30 minutes |
 | AC-11 | Access Control | Session lock | `ssoSessionIdleTimeout=1800s` |
 | AC-17 | Access Control | Remote access | OIDC/SAML token-based authentication for remote clients |
 | AU-2 | Audit & Accountability | Event logging | Login, logout, error, admin events captured |
 | AU-3 | Audit & Accountability | Content of audit records | Events include: time, type, user, IP, client, error detail |
-| AU-9 | Audit & Accountability | Protection of audit information | `chmod 600` logs; PostgreSQL GRANT-controlled schema |
+| AU-9 | Audit & Accountability | Protection of audit information | `chmod 600` on `logs/hardening.log` (`harden_keycloak.sh:66`); access to `iam_audit` depends on PostgreSQL credentials (no GRANT statements in `sql/kc_audit_schema.sql`) |
 | AU-12 | Audit & Accountability | Audit record generation | Keycloak event listeners + PostgreSQL `iam_audit` schema |
 | IA-2 | Identification & Auth | User identification | Unique usernames enforced; `employee_id` attribute required |
 | IA-5 | Identification & Auth | Authenticator management | Passwords set programmatically; TOTP second factor |
@@ -88,7 +88,7 @@
 | 3.2.4 | Log suspicious packets | `net.ipv4.conf.all.log_martians=1` via sysctl |
 | 3.3.1 | Enable TCP SYN cookies | `net.ipv4.tcp_syncookies=1` via sysctl |
 | 4.1.1 | Firewall active | `firewalld` enabled and running |
-| 4.1.2 | Default deny inbound | Only port 8443 open externally |
+| 4.1.2 | Default deny inbound | `harden_keycloak.sh` adds 8443/tcp and removes the `http` service in firewalld and sets no other firewall rule; the README run commands publish the three ports on `127.0.0.1`. The script leaves other firewall rules untouched, and the host firewall reflects other lab projects |
 
 ---
 

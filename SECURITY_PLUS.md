@@ -9,7 +9,7 @@
 
 | Objective | Topic | Lab Evidence |
 |---|---|---|
-| 1.1 | Security controls | Brute-force lockout, TOTP MFA, session timeouts, firewalld rules |
+| 1.1 | Security controls | Brute-force lockout (configured: 5 failures, 30 minutes), TOTP MFA, session timeouts, firewalld rules |
 | 1.2 | Threat intelligence | Login failure patterns captured in `iam_audit.access_events` |
 | 1.3 | Cryptography | TLS 1.2+ enforced; RSA-2048 server cert; RS256 JWT signing |
 | 1.4 | Authentication | OIDC password + MFA flow; SAML SP configuration |
@@ -36,7 +36,7 @@
 |---|---|---|
 | 3.1 | Security models | Zero-trust: every request requires valid JWT; no implicit trust |
 | 3.2 | Enterprise infrastructure | Containerized IAM stack on RHEL 10; Podman network isolation |
-| 3.3 | Network architecture | `keycloak-net` isolated Podman bridge; 5432/9000 localhost-only |
+| 3.3 | Network architecture | `keycloak-net` isolated Podman bridge; per the README run commands 5432, 8443 and 9000 are published on `127.0.0.1` only. The firewall script leaves other firewall rules untouched, and the host firewall reflects other lab projects |
 | 3.4 | Cloud & virtualization | Hyper-V Type-1 hypervisor; container runtime security |
 | 3.5 | Identity federation | OIDC (`oidc-web-app`) + SAML (`saml-sp`) clients configured |
 | 3.6 | Cryptography in architecture | TLS termination at Keycloak; PostgreSQL volume persistence |
@@ -49,7 +49,7 @@
 |---|---|---|
 | 4.1 | Common security techniques | Hardening script: sysctl, firewalld, TLS validation |
 | 4.2 | Vulnerability scanning | CIS RHEL 10 benchmark applied via `harden_keycloak.sh` |
-| 4.3 | Alert tuning | SQL Query 2: brute-force candidates flagged at >5 failures/hr |
+| 4.3 | Alert tuning | SQL Query 2: brute-force candidates flagged at 5 or more failures/hr |
 | 4.4 | Identity management | JML lifecycle: `kc_provision.py` (Joiner) + `kc_deprovision.py` (Leaver) |
 | 4.5 | Alerting & monitoring | `kc_audit.py` generates login, session, and admin event reports |
 | 4.6 | Incident response | Session revocation on disable: `admin.user_logout()` called immediately |
@@ -63,7 +63,7 @@
 | Objective | Topic | Lab Evidence |
 |---|---|---|
 | 5.1 | Elements of effective security | COMPLIANCE.md maps 52 controls across 5 frameworks |
-| 5.2 | Regulations & standards | PCI DSS v4.0, SOX ITGC, ISO 27001, NIST 800-53, CIS RHEL 10 |
+| 5.2 | Regulations & standards | PCI DSS v4.0, SOC 2, ISO 27001, NIST 800-53, CIS RHEL 10 |
 | 5.3 | Audits & assessments | Quarterly access review report (SQL Query 6) |
 | 5.4 | Privacy concepts | PII handling: user attributes scoped to `pci_scope` flag |
 | 5.5 | Risk management | Brute-force policy, session idle timeout, cert expiry monitoring |
@@ -86,15 +86,15 @@
 ### Access Control Models
 - **RBAC:** `finance-analyst`, `finance-admin`, `audit-viewer` roles
 - **Least Privilege:** Role scoping per PCI DSS Req 7.2
-- **Separation of Duties:** SQL Query 5 detects analyst + admin SoD violations
+- **Separation of Duties:** SQL Query 5 is written to detect analyst + admin SoD violations, but it cannot match role names with the current ingestion mapping (README Known Limitations)
 
 ### Monitoring & Logging
 - **SIEM-ready:** `iam_audit` PostgreSQL schema consumable by Splunk/ELK
 - **Event types captured:** LOGIN, LOGIN_ERROR, LOGOUT, admin events
-- **Retention:** 7-day active window; PostgreSQL for long-term archival
+- **Retention:** 7-day Keycloak event expiration; events are copied to PostgreSQL in batch; no archival job in this repo
 
 ### Incident Response
-- **Detection:** Brute-force threshold alerts via SQL Query 2
+- **Detection:** Brute-force candidates reported by SQL Query 2 (on-demand query; no alerting)
 - **Containment:** `kc_deprovision.py --disable` revokes sessions instantly
 - **Evidence preservation:** Immutable audit trail in PostgreSQL
 

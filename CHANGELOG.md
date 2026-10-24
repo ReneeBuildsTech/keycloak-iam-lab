@@ -1,6 +1,6 @@
 ## [Unreleased]
 
-- Real internal IP address (`<internal-host-ip>`) redacted from `SESSION_JOURNAL.md` (3 occurrences) — found during a second, prose-pattern-based sweep after the original keyword-based scan missed it; same IP had already been found and scrubbed from a different repo (`grc-access-cert`) earlier in the audit. Scrubbed from full git history via `git filter-repo`; verified via independent fresh clone.
+- Real internal IP address (`<internal-host-ip>`) redacted from `SESSION_JOURNAL.md` (3 occurrences) — found during a second, prose-pattern-based sweep after the original keyword-based scan missed it; same IP had already been found and scrubbed from a different repo (`grc-access-ai`) earlier in the audit. Scrubbed from full git history via `git filter-repo`; verified via independent fresh clone.
 
 
 ### Security

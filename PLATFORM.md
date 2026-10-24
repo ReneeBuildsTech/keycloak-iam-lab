@@ -36,7 +36,7 @@ ReneeBuilds Identity & Compliance Platform builds that connected system from the
 │  (Who gets access and how?)     (How are privileged             │
 │  OIDC · SAML · JML automation   credentials protected?)         │
 │  PostgreSQL audit pipeline      HashiCorp Vault · AppRole       │
-│  51 compliance controls         Ansible automation · TLS        │
+│  52 compliance controls         Ansible automation · TLS        │
 └────────────────────────┬────────────────────┬───────────────────┘
                          │                    │
                          ▼                    ▼
@@ -81,9 +81,9 @@ ReneeBuilds Identity & Compliance Platform builds that connected system from the
 ### P1 — Keycloak IAM Lab
 **The identity provider foundation.**
 
-Deploys a production-grade Keycloak 26.2.4 instance on RHEL 10 under Hyper-V with PostgreSQL 16, TLS hardening, OIDC and SAML 2.0 client configuration, and a Python-automated Joiner-Mover-Leaver lifecycle. Generates real audit events — login failures, provisioning records, session snapshots — that feed the platform's shared data lake and the GRC1 certification workflow downstream.
+Deploys a production-grade Keycloak 26.2.4 instance on RHEL 10 under Hyper-V with PostgreSQL 16, TLS hardening, OIDC and SAML 2.0 client configuration, and Python-automated Joiner and Leaver workflows (Mover is manual). Generates real audit events — login failures, provisioning records, session snapshots — stored in a PostgreSQL audit schema for batch reporting; shipping them to the shared data lake is deferred.
 
-Key controls: PCI DSS Req 8.3.4 brute-force detection confirmed via live finding (12 LOGIN_ERROR events, 31 minutes). SOX CC6.1 SoD enforcement. NIST 800-53 AC-2, IA-2, AU-2.
+Key controls: PCI DSS Req 8.3.4 account lockout configured (5 failures, 30 minutes; engaged in a live test); SQL Query 2 reports repeated login failures. SOC 2 CC6.1 (logical access security). NIST 800-53 AC-2, IA-2, AU-2.
 
 Enterprise equivalent: Microsoft Entra ID, Okta, or any OIDC/SAML identity provider deployment in a regulated environment.
 
@@ -105,7 +105,7 @@ Enterprise equivalent: CyberArk EPV, BeyondTrust Password Safe, or any enterpris
 
 Deploys an AWS-native SIEM pipeline that polls Okta system logs via API, applies threat detection rules — impossible travel, credential stuffing patterns, privilege escalation in motion — and routes alerts through CloudWatch and SNS. Infrastructure provisioned via Terraform. Cursor-based state management ensures no event is dropped across polling cycles. Feeds the platform's shared S3 data lake at `source=okta/`.
 
-Key controls: PCI DSS Req 10.2, 10.6. NIST CSF DE.CM-3, RS.RP-1. NIST 800-53 AU-2, AU-9, SI-12. SOX ITGC — continuous monitoring.
+Key controls: PCI DSS Req 10.2, 10.4.1. NIST CSF DE.CM-3, RS.RP-1. NIST 800-53 AU-2, AU-9, SI-12. SOX ITGC — continuous monitoring.
 
 Enterprise equivalent: Splunk ES, Microsoft Sentinel, or Okta's native ThreatInsight — implemented on AWS-native tooling at near-zero cost.
 
@@ -127,7 +127,7 @@ Enterprise equivalent: AWS IAM Access Analyzer, Wiz, or Prisma Cloud — reprodu
 
 Automates the quarterly access certification workflow that SOX and PCI DSS auditors require evidence of. Consumes real access records directly from P1's PostgreSQL audit tables — no synthetic data. AI-assisted certification recommendations via Amazon Bedrock with Guardrails, running asynchronously via ThreadPoolExecutor at campaign launch rather than on page load. Immutable advisory state persisted at SQLite write boundary.
 
-Key controls: PCI DSS Req 7 — access review evidence. SOX CC6.1 SoD certification. NIST 800-53 AC-2 — account review. HIPAA § 164.308(a)(3) — access authorization.
+Key controls: PCI DSS Req 7 — access review evidence. SOC 2 CC6.1 SoD certification. NIST 800-53 AC-2 — account review. HIPAA § 164.308(a)(3) — access authorization.
 
 Enterprise equivalent: SailPoint IdentityNow, Saviynt, or any IGA platform running access certification campaigns in a regulated environment.
 
@@ -138,7 +138,7 @@ Enterprise equivalent: SailPoint IdentityNow, Saviynt, or any IGA platform runni
 
 Validates that controls are actually operating — not just documented. Ingests P2 rotation logs and tamper-evidence hashes, P4 IAM audit findings, and cross-project Athena query results to produce a continuous compliance score across PCI DSS, NIST 800-53, SOX, and HIPAA control families. AI-generated risk narratives per finding. XML context isolation tags defend against indirect prompt injection at the model boundary. PRAGMA schema pre-flight verification eliminates race conditions in automated pipeline runs.
 
-Key controls: PCI DSS Req 10.6 — daily log review. NIST 800-53 CA-7 — continuous monitoring. SOX ITGC — control operating effectiveness. HIPAA § 164.308(a)(8) — periodic evaluation.
+Key controls: PCI DSS Req 10.4.1 — daily log review. NIST 800-53 CA-7 — continuous monitoring. SOX ITGC — control operating effectiveness. HIPAA § 164.308(a)(8) — periodic evaluation.
 
 Enterprise equivalent: AWS Audit Manager, ServiceNow GRC, Archer, or any continuous compliance monitoring platform in a financial or federal environment.
 
@@ -151,7 +151,7 @@ Enterprise equivalent: AWS Audit Manager, ServiceNow GRC, Archer, or any continu
 | PCI DSS v4.0 | Req 7, 8, 10 | Req 7, 8, 10 | Req 10 | Req 7, 8 | Req 7 | Req 10 |
 | NIST SP 800-53 r5 | AC-2, IA-2, AU-2 | AC-6, IA-5, AU-9 | AU-2, SI-12 | AC-6, AC-2 | AC-2 | CA-7 |
 | NIST CSF | PR.AC, PR.AT | PR.AC, PR.IP | DE.CM, RS.RP | ID.AM, PR.AC | PR.AC | DE.CM |
-| SOX ITGC | CC6.1, CC6.2 | Section 404 | Continuous mon. | Access control | CC6.1 SoD | Operating eff. |
+| SOC 2 / SOX ITGC | CC6.1, CC6.2 | Section 404 | Continuous mon. | Access control | CC6.1 SoD | Operating eff. |
 | ISO 27001:2022 | A.9, A.12 | A.9, A.10 | A.12, A.16 | A.9, A.18 | A.9 | A.18 |
 | HIPAA | — | Technical safeguards | — | — | § 164.308(a)(3) | § 164.308(a)(8) |
 | CIS RHEL 10 | 6 controls | — | — | — | — | — |
