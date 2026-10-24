@@ -11,11 +11,11 @@ Usage:
   python3 kc_deprovision.py --audit-inactive --days 90
 
 Compliance mapping:
-  PCI DSS v4.0 Req 8.2.4   Inactive accounts removed within 90 days
-  PCI DSS v4.0 Req 8.2.6   Disable accounts of terminated users immediately
+  PCI DSS v4.0 Req 8.2.6   Inactive accounts: 90-day report (report only; --disable is separate)
+  PCI DSS v4.0 Req 8.2.5   Disable accounts of terminated users and revoke sessions in the same run
   ISO 27001 A.9.2.6         Access removal on termination
-  NIST 800-53 AC-2(j)       Account termination
-  SOX ITGC CC6.3            Remove access no longer required
+  NIST 800-53 AC-2          Account management (termination)
+  SOC 2 CC6.3               Remove access no longer required
 """
 import argparse
 import sys

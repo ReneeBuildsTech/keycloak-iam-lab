@@ -7,8 +7,8 @@ into the iam_audit PostgreSQL schema.
 
 Compliance mapping:
   PCI DSS v4.0 Req 10.2   Audit log ingestion
-  PCI DSS v4.0 Req 10.5   Audit log retention
-  SOX ITGC CC7.2           System monitoring
+  PCI DSS v4.0 Req 10.5.1 Audit log retention (copies events to PostgreSQL; no retention job)
+  SOC 2 CC7.2              Monitoring for anomalies and security events (batch ingestion; no alerting)
   NIST 800-53 AU-12        Audit record generation
 """
 import os

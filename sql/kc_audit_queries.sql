@@ -13,8 +13,8 @@ WHERE event_type = 'LOGIN_ERROR'
   AND event_time >= NOW() - INTERVAL '24 hours'
 ORDER BY event_time DESC;
 
--- QUERY 2: Users with >5 failures (brute force candidates)
--- PCI DSS Req 8.3.4
+-- QUERY 2: Users with 5 or more failures in the last hour (brute force candidates)
+-- Supports review of failed logins; the lockout itself is realm configuration (PCI DSS Req 8.3.4)
 SELECT
     username, ip_address::TEXT,
     COUNT(*) AS failure_count,
@@ -29,7 +29,7 @@ HAVING COUNT(*) >= 5
 ORDER BY failure_count DESC;
 
 -- QUERY 3: Privileged account activity log
--- SOX ITGC / PCI DSS Req 10.2.5
+-- SOC 2 CC7.2 / PCI DSS Req 10.2.1.5
 SELECT
     pl.action_time, pl.action_type, pl.performed_by,
     pl.target_username, pl.target_role,
@@ -38,7 +38,7 @@ FROM iam_audit.provisioning_log pl
 ORDER BY pl.action_time DESC;
 
 -- QUERY 4: Users in PCI scope with active sessions
--- PCI DSS Req 8.2.8
+-- PCI DSS Req 8.2.8 (re-authentication after 15 minutes idle); the realm idle timeout is 1800 seconds
 SELECT
     ss.username, ss.email, ss.ip_address::TEXT,
     ss.session_start, ss.last_access,
@@ -54,7 +54,7 @@ WHERE ae.pci_scope = TRUE
 ORDER BY idle_minutes DESC;
 
 -- QUERY 5: Segregation of Duties check
--- SOX / PCI DSS Req 7.2
+-- SOC 2 CC6.1 / PCI DSS Req 7.2
 SELECT
     a.username,
     'ANALYST + ADMIN SoD VIOLATION' AS violation_type,
@@ -68,8 +68,8 @@ INNER JOIN (
     WHERE target_role = 'finance-admin'
 ) b ON a.target_username = b.target_username;
 
--- QUERY 6: SOX Access Review Report (quarterly)
--- SOX ITGC CC6.2 / PCI DSS Req 7.3.1
+-- QUERY 6: Quarterly access review report
+-- SOC 2 CC6.3 / PCI DSS Req 7.2.4
 SELECT
     pl.target_username AS "User",
     pl.target_role AS "Role Assigned",
@@ -84,7 +84,7 @@ GROUP BY pl.target_username, pl.target_role
 ORDER BY "Provisioned Date" DESC;
 
 -- QUERY 7: Daily authentication summary
--- PCI DSS Req 10.6
+-- PCI DSS Req 10.4.1 (daily review of security events)
 SELECT
     event_time::DATE AS log_date,
     event_type,

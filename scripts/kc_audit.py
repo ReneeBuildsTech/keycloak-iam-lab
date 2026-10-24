@@ -7,8 +7,8 @@ admin events, and generates an audit report.
 
 Compliance mapping:
   PCI DSS v4.0 Req 10.2   Audit log events
-  PCI DSS v4.0 Req 10.6   Audit log review
-  SOX ITGC CC7.2           System anomaly review
+  PCI DSS v4.0 Req 10.4.1 Audit log review (on-demand reports, not scheduled)
+  SOC 2 CC7.2              Monitoring for anomalies and security events (on-demand reports; no alerting)
   NIST 800-53 AU-2         Event logging
   ISO 27001 A.12.4         Logging and monitoring
 """

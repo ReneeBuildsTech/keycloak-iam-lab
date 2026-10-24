@@ -8,10 +8,10 @@ role assignment, and OIDC/SAML client setup via Admin REST API.
 Compliance mapping:
   PCI DSS v4.0 Req 7.2   Least privilege access control
   PCI DSS v4.0 Req 8.2   User account lifecycle management
-  PCI DSS v4.0 Req 8.3   Unique IDs for all users
+  PCI DSS v4.0 Req 8.2.1 Unique IDs for all users
   ISO 27001 A.9.2         User access provisioning
   NIST 800-53 AC-2        Account management
-  SOX ITGC CC6.2          New user provisioning controls
+  SOC 2 CC6.2             Registration and authorization of new users
 """
 import json
 import sys
