@@ -11,7 +11,7 @@
 |---|---|---|
 | 7.2.1 | Least privilege access control | Roles: `finance-analyst` (read), `finance-admin` (write), `audit-viewer` (read-only audit) |
 | 7.2.2 | Privileged account controls | `finance-admin` flagged with `privileged_user=true` attribute |
-| 7.2.4 | Access review | `kc_audit.py` generates quarterly access review CSV (`01_users_summary.csv`) |
+| 7.2.4 | Access review | `kc_audit.py` generates the user summary CSV used for access review, on demand (`01_users_summary.csv`) |
 | 8.2.1 | Unique user IDs | All users provisioned with unique username + `employee_id` attribute |
 | 8.2.5 | Access for terminated users immediately revoked | `kc_deprovision.py --disable` disables the account and revokes its active sessions in the same run; it is run manually per termination; an account that is already disabled returns before session revocation |
 | 8.2.6 | Inactive accounts removed or disabled within 90 days | `kc_deprovision.py --audit-inactive --days 90` reports accounts whose newest live-session `lastAccess` (or `createdTimestamp`) is older than 90 days; it does not disable or remove them (`--disable` is a separate step) |
@@ -50,7 +50,7 @@
 | A.5.16 | Identity management | Unique user provisioning with `employee_id`, `department`, `cost_center` attributes |
 | A.5.17 | Authentication information | Passwords set programmatically; TOTP enforced via authentication flow |
 | A.5.18 | Access rights | Role assignments logged in `iam_audit.provisioning_log` |
-| A.5.33 | Protection of records | Audit logs protected via file permissions and PostgreSQL access controls |
+| A.5.33 | Protection of records | `chmod 600` on `logs/hardening.log` (`harden_keycloak.sh:66`); access to `iam_audit` depends on PostgreSQL credentials (no GRANT statements in `sql/kc_audit_schema.sql`); no tamper-evidence mechanism (see THREAT_MODEL.md) |
 | A.8.2 | Privileged access rights | `finance-admin` flagged; tracked separately in audit queries |
 | A.8.15 | Logging | Events enabled for fintech-lab realm; 7-day retention active |
 | A.8.16 | Monitoring activities | `kc_audit.py` session snapshots and event collection |
