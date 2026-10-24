@@ -95,8 +95,8 @@
 
 ### Incident Response
 - **Detection:** Brute-force candidates reported by SQL Query 2 (on-demand query; no alerting)
-- **Containment:** `kc_deprovision.py --disable` revokes sessions instantly
-- **Evidence preservation:** Immutable audit trail in PostgreSQL
+- **Containment:** `kc_deprovision.py --disable` disables the account and revokes its sessions when run manually; an account that is already disabled returns before session revocation
+- **Evidence preservation:** Events copied to PostgreSQL in batch; no tamper-evidence mechanism (see THREAT_MODEL.md §6)
 
 ---
 
