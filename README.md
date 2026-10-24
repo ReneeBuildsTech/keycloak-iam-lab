@@ -2,23 +2,23 @@
 
 > **Portfolio context:** This project is part of the [ReneeBuilds Identity & Compliance Platform](https://reneebuilds.com).
 > First project in the platform · Next: P2 — PAM Simulation (ReneeBuildsTech/pam-sim)
-> P1 establishes the identity foundation — realm configuration, JML lifecycle automation, and audit schema — that every downstream platform project builds on. The `fintech-lab` realm and Keycloak admin client pattern introduced here are reused directly in GRC P1.
+> P1 establishes the identity foundation that every downstream platform project builds on: realm configuration, JML lifecycle automation and the audit schema. The `fintech-lab` realm and Keycloak admin client pattern introduced here are reused in GRC P1.
 
 ---
 
 ## Portfolio Summary
 
-Identity and Access Management is the first control domain in every major compliance framework — and the hardest to get right at scale. P1 implements a production-grade IAM architecture from the ground up: Keycloak 26 runs as a hardened Podman container on RHEL 10 with TLS enforced, PostgreSQL 16 as the backend, and a full Python automation layer handling the Joiner and Leaver lifecycle against the `fintech-lab` realm (Mover is manual). An `iam_audit` PostgreSQL schema with seven compliance SQL queries provides the evidence layer, and a credential report pipeline generates QSA-ready CSV artifacts on demand.
+Two threats shape this project: credential-based attacks from outside, and stale accounts and excess role assignments that build up over time when joiner, mover and leaver changes aren't enforced. I built P1 as a Keycloak lab around both.
 
-This is not a tutorial deployment. Every configuration decision — PKCE on the OIDC client, SAML 2.0 SP-initiated SSO, brute-force lockout policy, TOTP MFA enforcement — maps to a specific compliance control and is documented with evidence.
+Keycloak 26 runs in a Podman container on RHEL 10 with TLS enforced and PostgreSQL 16 as the backend. Python scripts handle the Joiner and Leaver lifecycle against the `fintech-lab` realm (Mover is manual). An `iam_audit` PostgreSQL schema with seven compliance SQL queries provides the evidence layer, and `kc_audit.py` writes four CSV reports on demand.
 
 **Key capabilities:**
-- **Production Keycloak deployment** — TLS enforced; plain HTTP disabled on the main listener (`KC_HTTP_ENABLED=false`); PostgreSQL backend; health endpoint on `:9000`
-- **`fintech-lab` realm** — isolated tenant with enterprise security policies; OIDC + SAML clients; RBAC
+- **Keycloak deployment** — TLS enforced; plain HTTP disabled on the main listener (`KC_HTTP_ENABLED=false`); PostgreSQL backend; health endpoint on `:9000`
+- **`fintech-lab` realm** — isolated tenant; brute-force and TOTP policies; OIDC + SAML clients; RBAC
 - **JML lifecycle automation** — Python scripts for Joiner provisioning and Leaver deprovisioning with session revocation; Mover is manual (see Known Limitations)
-- **MFA enforcement** — TOTP policy (SHA1, 6-digit, 30s); `CONFIGURE_TOTP` required action set by `kc_provision.py` at creation and by `enforce_totp.py` on existing users, except a user named `admin`; the master-realm admin has no MFA from these scripts (see Known Limitations)
+- **MFA enforcement** — TOTP policy (SHA1, 6-digit, 30s). `kc_provision.py` sets the `CONFIGURE_TOTP` required action at creation and `enforce_totp.py` sets it on existing users, except a user named `admin`. The master-realm admin has no MFA from these scripts (see Known Limitations).
 - **Compliance audit schema** — `iam_audit` PostgreSQL schema; batch ingestion of Keycloak login events, admin events and session snapshots by polling the Admin API; seven compliance SQL queries
-- **CSV audit reports** — four report types generated on demand; QSA-ready access review artifacts
+- **CSV audit reports** — four report types generated on demand by `kc_audit.py`
 
 ---
 
@@ -31,7 +31,7 @@ This is not a tutorial deployment. Every configuration decision — PKCE on the 
 - Stale account persistence — `kc_deprovision.py --audit-inactive` flags accounts whose newest live-session `lastAccess` (or `createdTimestamp` when no session exists) is older than 90 days; `--disable` is a separate flag; maps to PCI DSS Req 8.2.6
 - Excessive role accumulation — Joiner workflow assigns roles at provisioning; ad-hoc console grants are not blocked, and role-mapping admin events can be ingested to `iam_audit.provisioning_log` (first 200 admin events per run; see Known Limitations)
 - MFA bypass — `CONFIGURE_TOTP` required action set at creation plus an OTP step in the `browser` flow; observed live: the first login of a seeded user presents the authenticator setup screen and later logins prompt for a one-time code (see Known Limitations)
-- Session hijack after leaver — `kc_deprovision.py` revokes all active sessions at deprovisioning; not just account disable
+- Session hijack after leaver — `kc_deprovision.py --disable` revokes all active sessions at deprovisioning, not just the account (not when the account is already disabled; see Leaver workflow)
 
 **Detection boundary:** P1 records Keycloak login events, admin events and session snapshots in PostgreSQL for batch reporting with on-demand SQL queries. It does not provide real-time alerting on identity events; alerting on authentication failures is deferred.
 
@@ -46,21 +46,21 @@ This is not a tutorial deployment. Every configuration decision — PKCE on the 
 | Scope Element | Simulated Value | Production Equivalent |
 |---|---|---|
 | Identity boundary | `fintech-lab` Keycloak realm | Entra ID / Okta tenant scoped to CDE workforce identities |
-| User population | `alice.finance` · `bob.admin` · `carol.audit` — seeded via `kc_provision.py` | Full employee directory synced via SCIM from HR system of record |
-| MFA signal | `CONFIGURE_TOTP` required action — enrollment required at login by configuration | Phishing-resistant MFA (FIDO2 / passkey) with authenticator assurance level |
+| User population | `alice.finance` · `bob.admin` · `carol.audit` (seeded via `kc_provision.py`) | Full employee directory synced via SCIM from HR system of record |
+| MFA signal | `CONFIGURE_TOTP` required action (enrollment required at login by configuration) | Phishing-resistant MFA (FIDO2 / passkey) with authenticator assurance level |
 | Auth protocols | OIDC (PKCE) + SAML 2.0 SP-initiated SSO | Production SSO federation to CDE-adjacent applications |
 | Network boundary | ports published on `127.0.0.1` · RHEL 10 VM (Hyper-V) · Podman bridge `keycloak-net` | Internal VPC with PrivateLink; no public Keycloak endpoint |
 | Audit schema | `iam_audit` PostgreSQL schema — 3 tables | Dedicated audit database with read-replica for reporting; row-level security |
 | Keycloak backend | PostgreSQL 16 (Podman) | Managed RDS PostgreSQL with automated backups and encryption at rest |
 
-**Mock data:** `kc_provision.py` seeds three identities with different roles (`alice.finance`: `finance-analyst`, `bob.admin`: `finance-admin`, `carol.audit`: `audit-viewer`), each with the `CONFIGURE_TOTP` required action. Passwords are lab-only literals (see Known Limitations). Re-run:
+**Mock data:** `kc_provision.py` seeds three identities with different roles (`alice.finance`: `finance-analyst`, `bob.admin`: `finance-admin`, `carol.audit`: `audit-viewer`), each with the `CONFIGURE_TOTP` required action. Passwords are lab-only literals (see Known Limitations). To re-apply provisioning:
 
 ```bash
 # Re-apply provisioning to an existing realm
 python3 scripts/kc_provision.py
 ```
 
-`kc_provision.py` skips roles, users and clients that already exist, so it changes no passwords, roles or required actions on existing users; it re-applies the realm security settings and rewrites `config/fintech-lab-export.json`. No script resets the realm: `kc_deprovision.py --disable USERNAME` disables one user per run, and `--remove USERNAME` deletes one user after a confirmation prompt.
+`kc_provision.py` skips roles, users and clients that already exist, so it changes no passwords, roles or required actions on existing users. It re-applies the realm security settings and rewrites `config/fintech-lab-export.json`. No script resets the realm. `kc_deprovision.py --disable USERNAME` disables one user per run, and `--remove USERNAME` deletes one user after a confirmation prompt.
 
 ---
 
