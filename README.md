@@ -1,14 +1,13 @@
-# P1 — Keycloak IAM Lab: Enterprise Identity & Access Management
+# Keycloak IAM Lab: Enterprise Identity & Access Management
 
 > **Portfolio context:** This project is part of the [ReneeBuilds Identity & Compliance Platform](https://reneebuilds.com).
-> First project in the platform · Next: P2 — PAM Simulation (ReneeBuildsTech/pam-sim)
-> P1 establishes the identity foundation that every downstream platform project builds on: realm configuration, JML lifecycle automation and the audit schema. The `fintech-lab` realm and Keycloak admin client pattern introduced here are reused in GRC P1.
+> This lab establishes the identity foundation that every downstream platform project builds on: realm configuration, JML lifecycle automation and the audit schema. The `fintech-lab` realm and Keycloak admin client pattern introduced here are reused in `grc-access-ai`.
 
 ---
 
 ## Portfolio Summary
 
-Two threats shape this project: credential-based attacks from outside, and stale accounts and excess role assignments that build up over time when joiner, mover and leaver changes aren't enforced. I built P1 as a Keycloak lab around both.
+Two threats shape this project: credential-based attacks from outside, and stale accounts and excess role assignments that build up over time when joiner, mover and leaver changes aren't enforced. I built this as a Keycloak lab around both.
 
 Keycloak 26 runs in a Podman container on RHEL 10 with TLS enforced and PostgreSQL 16 as the backend. Python scripts handle the Joiner and Leaver lifecycle against the `fintech-lab` realm (Mover is manual). An `iam_audit` PostgreSQL schema with seven compliance SQL queries provides the evidence layer, and `kc_audit.py` writes four CSV reports on demand.
 
@@ -33,9 +32,9 @@ Keycloak 26 runs in a Podman container on RHEL 10 with TLS enforced and PostgreS
 - MFA bypass — `CONFIGURE_TOTP` required action set at creation plus an OTP step in the `browser` flow; observed live: the first login of a seeded user presents the authenticator setup screen and later logins prompt for a one-time code (see Known Limitations)
 - Session hijack after leaver — `kc_deprovision.py --disable` revokes all active sessions at deprovisioning, not just the account (not when the account is already disabled; see Leaver workflow)
 
-**Detection boundary:** P1 records Keycloak login events, admin events and session snapshots in PostgreSQL for batch reporting with on-demand SQL queries. It does not provide real-time alerting on identity events; alerting on authentication failures is deferred.
+**Detection boundary:** This lab records Keycloak login events, admin events and session snapshots in PostgreSQL for batch reporting with on-demand SQL queries. It does not provide real-time alerting on identity events; alerting on authentication failures is deferred.
 
-**Out of scope:** Privileged credential vaulting (P2), real-time auth failure alerting (deferred), and AI-assisted access certification (GRC P1). P1 establishes the identity substrate that all three extend.
+**Out of scope:** Privileged credential vaulting (`pam-sim`), real-time auth failure alerting (deferred), and AI-assisted access certification (`grc-access-ai`). This lab establishes the identity substrate that all three extend.
 
 ---
 
@@ -225,8 +224,8 @@ I'd rather list what isn't proven than let the configuration read as complete. T
 
 `iam_audit` holds Keycloak login events, admin events and session snapshots. None of the ideas below is built:
 - Per-identity baselines, so provisioning anomalies, unusual role accumulation and MFA enrollment gaps show up as risk signals rather than pass or fail.
-- Shipping `iam_audit.access_events` to the P3 S3 data lake, so Keycloak auth failures can be correlated with Okta failures, IAM escalation paths (P4) and Config drift (GRC P2) on the same identity via Athena. This is deferred (see Known Limitations).
-- Using provisioning history as context for GRC P1 certification decisions. The `fintech-lab` realm users certified in GRC P1 are the same identities provisioned here.
+- Shipping `iam_audit.access_events` to the shared S3 data lake, so Keycloak auth failures can be correlated with Okta failures, IAM escalation paths (`iam-auditor-ai`) and Config drift (`grc-compliance-monitor`) on the same identity via Athena. This is deferred (see Known Limitations).
+- Using provisioning history as context for `grc-access-ai` certification decisions. The `fintech-lab` realm users certified in `grc-access-ai` are the same identities provisioned here.
 
 *Platform trajectory: GRC Engineering → Cloud Security Engineering → AI Security Engineering*
 
@@ -445,8 +444,8 @@ keycloak-iam-lab/
 
 | Project | Repo | Relationship |
 |---|---|---|
-| P2 — PAM Simulation | ReneeBuildsTech/pam-sim | Downstream — P1 establishes identity layer; P2 adds privileged credential vaulting |
-| GRC P1 — Access Certification | ReneeBuildsTech/grc-access-ai | Downstream — `fintech-lab` realm users provisioned here are the identities certified in GRC P1 |
+| PAM Simulation | ReneeBuildsTech/pam-sim | Downstream — this lab establishes the identity layer; `pam-sim` adds privileged credential vaulting |
+| Access Certification | ReneeBuildsTech/grc-access-ai | Downstream — `fintech-lab` realm users provisioned here are the identities certified in `grc-access-ai` |
 | MIG (multicloud-identity-governance) | ReneeBuildsTech/multicloud-identity-governance | Successor — Entra ID tenant work is deferred (ADR-006 in that repository) |
 
 - **Author:** [ReneeBuilds.com](https://reneebuilds.com)
