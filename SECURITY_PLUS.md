@@ -80,7 +80,7 @@
 
 ### Cryptography
 - **Asymmetric:** RSA-4096 CA key; RSA-2048 server cert; RS256 JWT
-- **TLS:** HTTPS enforced on 8443; HTTP disabled; SAN cert with localhost + IP
+- **TLS:** HTTPS enforced on 8443; plain HTTP disabled on the main listener (`KC_HTTP_ENABLED=false`); SAN cert with localhost + IP
 - **Hashing:** TOTP uses HmacSHA1; Keycloak password hashing via bcrypt
 
 ### Access Control Models

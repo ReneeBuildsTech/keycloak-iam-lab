@@ -73,7 +73,7 @@
 | AU-12 | Audit & Accountability | Audit record generation | Keycloak event listeners + PostgreSQL `iam_audit` schema |
 | IA-2 | Identification & Auth | User identification | Unique usernames enforced; `employee_id` attribute required |
 | IA-5 | Identification & Auth | Authenticator management | Passwords set programmatically; TOTP second factor |
-| SC-8 | System & Communications | Transmission confidentiality | TLS 1.2+ enforced; HTTP disabled |
+| SC-8 | System & Communications | Transmission confidentiality | TLS 1.2+ enforced; plain HTTP disabled on the main listener (`KC_HTTP_ENABLED=false`) |
 | SC-28 | System & Communications | Protection at rest | PostgreSQL volume persistence; container isolation via Podman |
 | SI-2 | System & Info Integrity | Flaw remediation | Keycloak 26.2.4 (latest); RHEL 10 subscription-managed updates |
 

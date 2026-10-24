@@ -13,7 +13,7 @@ Identity and Access Management is the first control domain in every major compli
 This is not a tutorial deployment. Every configuration decision — PKCE on the OIDC client, SAML 2.0 SP-initiated SSO, brute-force lockout policy, TOTP MFA enforcement — maps to a specific compliance control and is documented with evidence.
 
 **Key capabilities:**
-- **Production Keycloak deployment** — TLS enforced; HTTP disabled; PostgreSQL backend; health endpoint on `:9000`
+- **Production Keycloak deployment** — TLS enforced; plain HTTP disabled on the main listener (`KC_HTTP_ENABLED=false`); PostgreSQL backend; health endpoint on `:9000`
 - **`fintech-lab` realm** — isolated tenant with enterprise security policies; OIDC + SAML clients; RBAC
 - **JML lifecycle automation** — Python scripts for Joiner provisioning and Leaver deprovisioning with session revocation; Mover is manual (see Known Limitations)
 - **MFA enforcement** — TOTP policy (SHA1, 6-digit, 30s); `CONFIGURE_TOTP` required action set by `kc_provision.py` at creation and by `enforce_totp.py` on existing users, except a user named `admin`; the master-realm admin has no MFA from these scripts (see Known Limitations)
@@ -105,7 +105,7 @@ Compliance controls: PCI DSS v4.0 Req 8.2 · Req 8.3 · Req 8.4 · Req 10.2 · N
 
 ## Component Breakdown
 
-- **Keycloak 26** (`podman run quay.io/keycloak/keycloak:26.2.4`) — production `start` mode; TLS enforced; HTTP disabled; health endpoint on `:9000`; PostgreSQL backend via `keycloak-net` Podman bridge.
+- **Keycloak 26** (`podman run quay.io/keycloak/keycloak:26.2.4`) — production `start` mode; TLS enforced; plain HTTP disabled on the main listener (`KC_HTTP_ENABLED=false`); health endpoint on `:9000`; PostgreSQL backend via `keycloak-net` Podman bridge.
 - **`fintech-lab` realm** (created manually in the admin console; settings exported to `config/fintech-lab-export.json`) — isolated tenant; `scripts/kc_provision.py` creates the OIDC client (`oidc-web-app`) with PKCE and JWT role claims, the SAML 2.0 client (`saml-sp`) with SP-initiated SSO, the RBAC roles `finance-analyst`, `finance-admin`, `audit-viewer` and the three users; brute-force protection 5 failures → 30-minute lockout (see Known Limitations); TOTP MFA policy.
 - **Admin client factory** (`scripts/kc_config.py`) — shared `get_admin_client()` factory with TLS-aware session; imported by all automation scripts; single configuration point for realm targeting.
 - **Joiner workflow** (`scripts/kc_provision.py`) — creates roles, users and both clients; assigns roles; sets the `CONFIGURE_TOTP` required action; applies realm security settings; exports realm settings. The script does not write to `iam_audit`; provisioning reaches `iam_audit.provisioning_log` when `kc_db_ingest.py` ingests the admin events.
@@ -147,7 +147,7 @@ Compliance controls: PCI DSS v4.0 Req 8.2 · Req 8.3 · Req 8.4 · Req 10.2 · N
 | RBAC role assignment | `finance-analyst` · `finance-admin` · `audit-viewer` — role per job function | `scripts/kc_provision.py` | NIST AC-2 / PCI DSS Req 7.2 |
 | JML lifecycle automation | Joiner and Leaver Python workflows; Mover is manual | `scripts/kc_provision.py` · `kc_deprovision.py` | NIST AC-2 |
 | Auth event logging | Keycloak login events → `iam_audit.access_events` | `scripts/kc_db_ingest.py` | PCI DSS Req 10.2 / NIST AU-2 |
-| Transport encryption | TLS enforced; HTTP disabled on all Keycloak endpoints | `podman run` config | PCI DSS Req 4.2.1 / NIST SC-8 |
+| Transport encryption | TLS enforced; plain HTTP disabled on the main listener (`KC_HTTP_ENABLED=false`) | `podman run` config | PCI DSS Req 4.2.1 / NIST SC-8 |
 | PKCE enforcement | `oidc-web-app` client — PKCE (S256) set; the script does not enable the implicit flow (see Known Limitations) | `scripts/kc_provision.py` | NIST IA-2 |
 | SELinux enforcing | MAC layer above DAC; verified by `harden_keycloak.sh` | `scripts/harden_keycloak.sh` | CIS RHEL 10 / NIST AC-3(3) |
 | TLS private key protection | `keycloak.key` excluded from source control via `.gitignore` | `.gitignore` | NIST SC-12 |
@@ -173,7 +173,7 @@ Compliance controls: PCI DSS v4.0 Req 8.2 · Req 8.3 · Req 8.4 · Req 10.2 · N
 | | IA-2 | Identification and Authentication | Unique identity per user; OIDC + SAML federation; TOTP MFA enforcement; PKCE on the OIDC client mitigates authorization code interception |
 | | IA-5 | Authenticator Management | TOTP enrollment required through `CONFIGURE_TOTP`; first-login enrollment observed live |
 | | AU-2 | Event Logging | Keycloak login events, admin events and session snapshots → PostgreSQL `iam_audit` schema; seven compliance queries |
-| | SC-8 | Transmission Confidentiality | TLS enforced; HTTP listener disabled; SAN binding verified |
+| | SC-8 | Transmission Confidentiality | TLS enforced; plain HTTP disabled on the main listener; SAN binding verified |
 | **SOC 2** | CC6.1 | Logical Access | RBAC role assignment at provisioning; access review CSV artifacts for audit cycle |
 | | CC6.3 | Access Removal | Leaver workflow — session revocation + account disable in single automated execution |
 | **ISO 27001:2022** | A.5.16 | Identity Management | Unique user IDs enforced; JML lifecycle automation eliminates manual provisioning gaps |
