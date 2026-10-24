@@ -337,6 +337,41 @@ bash scripts/harden_keycloak.sh
 
 ---
 
+## Kubernetes Work
+
+The Podman lab above is the primary deployment. `k8s/README.md` describes a second, disposable deployment on a k3s cluster on the same VM and states that the Podman containers and the `fintech-lab` realm are untouched.
+
+**K8s Wave 1** is the foundation that `k8s/README.md` describes: the Keycloak Operator resource in `k8s/keycloak/keycloak-cr.yaml`, a hand-rolled PostgreSQL `StatefulSet`, a standalone Prometheus `Deployment` and a Grafana `Deployment`, with a disposable `fintech-lab-rehearsal` realm.
+
+**K8s Wave 2** is the follow-on work that `docs/WAVE2_BUILD_LOG.md` records: `kube-state-metrics`, an Alertmanager with one SNS receiver, one Prometheus rule, two `NetworkPolicy` manifests, a read-only PostgreSQL role for Grafana, a `ServiceAccount` for the Keycloak pod, and the Jenkins container files in `jenkins/`.
+
+What the manifests in `k8s/` define:
+
+- 7 workload manifests: 4 `Deployment` (`alertmanager`, `grafana`, `kube-state-metrics`, `prometheus`), 1 `StatefulSet` (`postgres`), 1 Keycloak Operator `Keycloak` resource and 1 `Pod` (`kc-toolbox`)
+- 2 `NetworkPolicy` manifests in the `keycloak` namespace: `k8s/keycloak/network-policy.yaml` (egress only) and `k8s/alertmanager/network-policy.yaml`
+- 1 Prometheus rule (`PodCrashLooping` in `k8s/prometheus/rules-configmap.yaml`) and 1 Alertmanager receiver (`sns-infra-alerts` in `k8s/alertmanager/configmap.yaml`)
+
+Caveats for this work are in Known Limitations above. The "Known gaps carried forward" section of [k8s/README.md](k8s/README.md) lists gaps found during the build.
+
+### Kubernetes Verification Status
+
+This table does not come from a cluster check. "Recorded" means `docs/WAVE2_BUILD_LOG.md` records the result on the date shown.
+
+| Claim | Evidence | Source |
+|---|---|---|
+| The `keycloak` namespace holds manifests for Keycloak, PostgreSQL, Prometheus, Grafana, `kube-state-metrics` and Alertmanager | manifest only | `k8s/` |
+| Keycloak ingress is limited to Traefik (`https`) and the `keycloak` namespace Prometheus (`management`), and Keycloak egress to PostgreSQL and DNS; a pod outside those selectors was blocked on both ports | recorded in build log, 2026-08-20 | `k8s/keycloak/keycloak-cr.yaml`, `k8s/keycloak/network-policy.yaml`, `docs/WAVE2_BUILD_LOG.md` |
+| Grafana reads PostgreSQL through a read-only role, `grafana_readonly` | recorded in build log, 2026-08-20 | `k8s/postgres/grafana-readonly-role.sql`, `docs/WAVE2_BUILD_LOG.md` |
+| The Keycloak pod runs under its own `ServiceAccount` with `get`, `list` and `watch` on pods | recorded in build log, 2026-08-21 | `k8s/keycloak/rbac.yaml`, `docs/WAVE2_BUILD_LOG.md` |
+| Three event-type breakdown panels were added to the Grafana dashboard | recorded in build log, 2026-08-21 | `k8s/grafana/dashboard.json`, `docs/WAVE2_BUILD_LOG.md` |
+| A deliberately crash-looping test pod produced an alert that reached SNS: rule `pending`, then `firing` at 19:25:07Z, routed by Alertmanager to `sns-infra-alerts`, CloudWatch SNS metrics showing 1 published, 1 delivered, 0 failed; the log states email delivery from the SNS metric alone and records no receipt in a mailbox; the test pod ran in the `grc-p1` namespace and the log attributes the rule that fired to the Prometheus of the `grc-p1` namespace | recorded in build log, 2026-08-20 | `docs/WAVE2_BUILD_LOG.md` |
+| This repository's `PodCrashLooping` rule, limited to the `keycloak` namespace, fires on a crash-looping pod in that namespace (the firing recorded in the row above was in the `grc-p1` namespace) | not verified | `k8s/prometheus/rules-configmap.yaml`, `docs/WAVE2_BUILD_LOG.md` |
+| Jenkins build 16 passed the Lint, Test, Build and Deploy stages in the non-root container, with a kubeconfig scoped to a `ServiceAccount` | recorded in build log, 2026-08-21 | `jenkins/run.sh`, `docs/WAVE2_BUILD_LOG.md` |
+| Requests through the Traefik ingress path to Keycloak return `500`; see the Traefik row in Known Limitations | recorded in build log, 2026-08-20 | `k8s/README.md`, `docs/WAVE2_BUILD_LOG.md` |
+| The cluster matches these manifests today | not verified | n/a |
+
+---
+
 ## Repository Structure
 
 ```
@@ -362,10 +397,13 @@ keycloak-iam-lab/
 │   ├── pgdata/                 # PostgreSQL volume (gitignored)
 │   └── reports/                # Audit CSV reports (gitignored)
 ├── docs/
+│   ├── WAVE2_BUILD_LOG.md      # K8s Wave 2 build log
 │   └── adr/                    # Architecture decision records
 │       ├── 0001-podman-over-docker.md
 │       ├── 0002-postgresql-over-embedded-h2.md
 │       └── 0003-dual-oidc-saml-support.md
+├── k8s/                        # K8s Wave 1 and Wave 2 manifests; see k8s/README.md
+├── jenkins/                    # Jenkins container: Dockerfile, run.sh, containerd config template
 ├── logs/                       # Runtime logs (gitignored)
 ├── .env.example                # Safe config template — no secrets
 ├── .gitignore
