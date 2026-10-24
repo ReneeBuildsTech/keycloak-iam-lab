@@ -146,7 +146,7 @@ def main():
     save_csv(login_events, "03_login_events.csv", report_dir)
     print("\n[*] Collecting admin events...")
     admin_events = get_admin_events(admin)
-    print_table(admin_events, "Admin Events — SOX ITGC / PCI DSS Req 10.2.5")
+    print_table(admin_events, "Admin Events — SOC 2 CC7.2 / PCI DSS Req 10.2.1.5")
     save_csv(admin_events, "04_admin_events.csv", report_dir)
     print(f"\n✅ All reports saved to: {report_dir}")
 

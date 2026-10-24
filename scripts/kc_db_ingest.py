@@ -91,7 +91,7 @@ def ingest_provisioning_events(admin, conn):
             e.get("authDetails", {}).get("userId", "system"),
             e.get("resourcePath", "").split("/")[-1],
             resource_type,
-            "PCI DSS 8.2 / SOX CC6.2 / ISO A.9.2",
+            "PCI DSS 8.2.4 / SOC 2 CC6.2, CC6.3 / ISO A.9.2",
         ))
         inserted += 1
     conn.commit()

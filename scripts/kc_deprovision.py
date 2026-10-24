@@ -39,7 +39,7 @@ def disable_user(admin, username: str):
     admin.user_logout(user_id=user_id)
     print(f"  ✅ All sessions revoked for: {username}")
     print(f"  📋 Audit: {username} disabled at {datetime.now(timezone.utc).isoformat()}")
-    print(f"  📋 Compliance: PCI DSS Req 8.2.6 | ISO 27001 A.9.2.6")
+    print(f"  📋 Compliance: PCI DSS Req 8.2.5 | ISO 27001 A.9.2.6")
 
 def remove_user(admin, username: str):
     users = admin.get_users({"username": username})
@@ -51,7 +51,7 @@ def remove_user(admin, username: str):
     admin.user_logout(user_id=user_id)
     admin.delete_user(user_id=user_id)
     print(f"  ✅ Removed user: {username}")
-    print(f"  📋 Compliance: PCI DSS Req 8.2.4 | NIST AC-2(j)")
+    print(f"  📋 Compliance: PCI DSS Req 8.2.4 | NIST AC-2")
 
 def audit_inactive_users(admin, inactive_days: int = 90):
     cutoff_ms = int(
@@ -80,7 +80,7 @@ def audit_inactive_users(admin, inactive_days: int = 90):
                 "action_required": "DISABLE/REMOVE" if user.get("enabled") else "ALREADY_DISABLED",
             })
     print(f"\n{'='*60}")
-    print(f"  Inactive Users (>{inactive_days} days) — PCI DSS Req 8.2.4")
+    print(f"  Inactive Users (>{inactive_days} days) — PCI DSS Req 8.2.6")
     print(f"{'='*60}")
     if not inactive:
         print("  ✅ No inactive users found")

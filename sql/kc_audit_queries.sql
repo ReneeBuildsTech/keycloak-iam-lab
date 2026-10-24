@@ -58,7 +58,7 @@ ORDER BY idle_minutes DESC;
 SELECT
     a.username,
     'ANALYST + ADMIN SoD VIOLATION' AS violation_type,
-    'SOX ITGC CC6.1 / PCI DSS Req 7.2' AS compliance_ref
+    'SOC 2 CC6.1 / PCI DSS Req 7.2' AS compliance_ref
 FROM (
    SELECT DISTINCT target_username FROM iam_audit.provisioning_log
     WHERE target_role = 'finance-analyst'

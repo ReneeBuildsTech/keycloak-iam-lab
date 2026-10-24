@@ -76,18 +76,18 @@ ROLES_TO_CREATE = [
     },
     {
         "name": "finance-admin",
-        "description": "Write access to financial systems. SOX privileged account. PCI DSS Req 7.2.2",
+        "description": "Write access to financial systems. Privileged account. PCI DSS Req 7.2.2",
     },
     {
         "name": "audit-viewer",
-        "description": "Read-only audit log access. SOX ITGC CC7.2",
+        "description": "Read-only audit log access. SOC 2 CC7.2",
     },
 ]
 
 OIDC_CLIENT = {
     "clientId": "oidc-web-app",
     "name": "Fintech OIDC Web Application",
-    "description": "OIDC client for fintech portal. PCI DSS Req 8.6",
+    "description": "OIDC client for fintech portal.",
     "enabled": True,
     "publicClient": False,
     "standardFlowEnabled": True,
