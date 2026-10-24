@@ -105,12 +105,12 @@ Compliance controls: PCI DSS v4.0 Req 8.2 · Req 8.3 · Req 8.4 · Req 10.2 · N
 
 ## Component Breakdown
 
-- **Keycloak 26** (`podman run quay.io/keycloak/keycloak:26.2.4`) — production `start` mode; TLS enforced; plain HTTP disabled on the main listener (`KC_HTTP_ENABLED=false`); health endpoint on `:9000`; PostgreSQL backend via `keycloak-net` Podman bridge.
-- **`fintech-lab` realm** (created manually in the admin console; settings exported to `config/fintech-lab-export.json`) — isolated tenant; `scripts/kc_provision.py` creates the OIDC client (`oidc-web-app`) with PKCE and JWT role claims, the SAML 2.0 client (`saml-sp`) with SP-initiated SSO, the RBAC roles `finance-analyst`, `finance-admin`, `audit-viewer` and the three users; brute-force protection 5 failures → 30-minute lockout (see Known Limitations); TOTP MFA policy.
+- **Keycloak 26** (`podman run quay.io/keycloak/keycloak:26.2.4`) — `start` mode; TLS enforced; plain HTTP disabled on the main listener (`KC_HTTP_ENABLED=false`); health endpoint on `:9000`; PostgreSQL backend via `keycloak-net` Podman bridge.
+- **`fintech-lab` realm** (created manually in the admin console; settings exported to `config/fintech-lab-export.json`) — isolated tenant. `scripts/kc_provision.py` creates the OIDC client (`oidc-web-app`) with PKCE and JWT role claims, the SAML 2.0 client (`saml-sp`) with SP-initiated SSO, the RBAC roles `finance-analyst`, `finance-admin` and `audit-viewer`, and the three users. Brute-force protection is 5 failures → 30-minute lockout (see Known Limitations), and the realm has a TOTP MFA policy.
 - **Admin client factory** (`scripts/kc_config.py`) — shared `get_admin_client()` factory with TLS-aware session; imported by all automation scripts; single configuration point for realm targeting.
 - **Joiner workflow** (`scripts/kc_provision.py`) — creates roles, users and both clients; assigns roles; sets the `CONFIGURE_TOTP` required action; applies realm security settings; exports realm settings. The script does not write to `iam_audit`; provisioning reaches `iam_audit.provisioning_log` when `kc_db_ingest.py` ingests the admin events.
 - **Audit reporter** (`scripts/kc_audit.py`) — queries the Keycloak Admin API for users with roles, active sessions, login events and admin events; writes `01_users_summary.csv`, `02_active_sessions.csv`, `03_login_events.csv` and `04_admin_events.csv` to `data/reports/` (fixed names, overwritten on each run).
-- **Leaver workflow** (`scripts/kc_deprovision.py`) — `--disable` disables an account and revokes its active sessions; `--remove` deletes it after a confirmation prompt; `--audit-inactive --days 90` only reports, using live-session `lastAccess` or `createdTimestamp` and not login history. The script does not write to `iam_audit`; the resulting admin events are ingested by `kc_db_ingest.py`. If the account is already disabled, the script exits before revoking sessions.
+- **Leaver workflow** (`scripts/kc_deprovision.py`) — `--disable` disables an account and revokes its active sessions. `--remove` deletes it after a confirmation prompt. `--audit-inactive --days 90` only reports, using live-session `lastAccess` or `createdTimestamp` and not login history. The script does not write to `iam_audit`; the resulting admin events are ingested by `kc_db_ingest.py`. If the account is already disabled, the script exits before revoking sessions.
 - **DB ingestor** (`scripts/kc_db_ingest.py`) — polls the Keycloak Admin API in batch: login events (first 500 events returned, filtered to `LOGIN`, `LOGIN_ERROR`, `LOGOUT`) to `iam_audit.access_events`; admin events (first 200 returned, filtered to resource types `USER` and `REALM_ROLE_MAPPING`) to `iam_audit.provisioning_log`; current sessions to `iam_audit.session_snapshots`. Re-runs insert duplicate rows (see Known Limitations).
 - **Compliance SQL** (`sql/kc_audit_queries.sql`) — seven queries: login failures in the last 24 hours; users with 5 or more failures in the last hour; privileged account activity; PCI-scope users with active sessions; segregation of duties; quarterly access review report; daily authentication summary.
 - **Hardening script** (`scripts/harden_keycloak.sh`) — uses `sudo` to enable `firewalld`, open `8443/tcp` and write seven `sysctl` settings; logs certificate days remaining, the HTTPS response code, the Keycloak container privileged flag and the SELinux mode (warns when not Enforcing, does not change it). It runs no CIS benchmark check.
@@ -308,7 +308,7 @@ python3 scripts/kc_provision.py
 psql -h 127.0.0.1 -U ${PG_USER} -d ${PG_DB} -f sql/kc_audit_schema.sql
 ```
 
-No script creates the realm (see Known Limitations). On RHEL 10, Firefox resolved `localhost` to `::1` first while the containers publish IPv4 only; open the admin console at `https://127.0.0.1:8443`. Running the schema file a second time fails because the schema already exists.
+No script creates the realm (see Known Limitations). On RHEL 10, Firefox resolved `localhost` to `::1` first while the containers publish IPv4 only. Open the admin console at `https://127.0.0.1:8443`. Running the schema file a second time fails because the schema already exists.
 
 ---
 
@@ -350,9 +350,9 @@ bash scripts/harden_keycloak.sh
 
 The Podman lab above is the primary deployment. `k8s/README.md` describes a second, disposable deployment on a k3s cluster on the same VM and states that the Podman containers and the `fintech-lab` realm are untouched.
 
-**K8s Wave 1** is the foundation that `k8s/README.md` describes: the Keycloak Operator resource in `k8s/keycloak/keycloak-cr.yaml`, a hand-rolled PostgreSQL `StatefulSet`, a standalone Prometheus `Deployment` and a Grafana `Deployment`, with a disposable `fintech-lab-rehearsal` realm.
+**K8s Wave 1** is the foundation described in `k8s/README.md`: the Keycloak Operator resource in `k8s/keycloak/keycloak-cr.yaml`, a hand-rolled PostgreSQL `StatefulSet`, a standalone Prometheus `Deployment` and a Grafana `Deployment`, plus a disposable `fintech-lab-rehearsal` realm.
 
-**K8s Wave 2** is the follow-on work that `docs/WAVE2_BUILD_LOG.md` records: `kube-state-metrics`, an Alertmanager with one SNS receiver, one Prometheus rule, two `NetworkPolicy` manifests, a read-only PostgreSQL role for Grafana, a `ServiceAccount` for the Keycloak pod, and the Jenkins container files in `jenkins/`.
+**K8s Wave 2** is the follow-on work recorded in `docs/WAVE2_BUILD_LOG.md`. It adds `kube-state-metrics`, an Alertmanager with one SNS receiver, one Prometheus rule, two `NetworkPolicy` manifests, a read-only PostgreSQL role for Grafana, a `ServiceAccount` for the Keycloak pod, and the Jenkins container files in `jenkins/`.
 
 What the manifests in `k8s/` define:
 
@@ -364,19 +364,19 @@ Caveats for this work are in Known Limitations above. The "Known gaps carried fo
 
 ### Kubernetes Verification Status
 
-This table does not come from a cluster check. "Recorded" means `docs/WAVE2_BUILD_LOG.md` records the result on the date shown.
+Each row carries its evidence: "manifest only" means the manifests define it, "recorded in build log" means `docs/WAVE2_BUILD_LOG.md` records the result on the date shown, and "not verified" means neither.
 
 | Claim | Evidence | Source |
 |---|---|---|
 | The `keycloak` namespace holds manifests for Keycloak, PostgreSQL, Prometheus, Grafana, `kube-state-metrics` and Alertmanager | manifest only | `k8s/` |
-| Keycloak ingress is limited to Traefik (`https`) and the `keycloak` namespace Prometheus (`management`), and Keycloak egress to PostgreSQL and DNS; a pod outside those selectors was blocked on both ports | recorded in build log, 2026-08-20 | `k8s/keycloak/keycloak-cr.yaml`, `k8s/keycloak/network-policy.yaml`, `docs/WAVE2_BUILD_LOG.md` |
-| Grafana reads PostgreSQL through a read-only role, `grafana_readonly` | recorded in build log, 2026-08-20 | `k8s/postgres/grafana-readonly-role.sql`, `docs/WAVE2_BUILD_LOG.md` |
-| The Keycloak pod runs under its own `ServiceAccount` with `get`, `list` and `watch` on pods | recorded in build log, 2026-08-21 | `k8s/keycloak/rbac.yaml`, `docs/WAVE2_BUILD_LOG.md` |
+| Keycloak ingress is limited to Traefik (`https`) and the `keycloak` namespace Prometheus (`management`), and Keycloak egress to PostgreSQL and DNS. A pod outside those selectors could not reach either port (recorded as `HTTP 000`) | recorded in build log, 2026-08-20 | `k8s/keycloak/keycloak-cr.yaml`, `k8s/keycloak/network-policy.yaml`, `docs/WAVE2_BUILD_LOG.md` |
+| Grafana read PostgreSQL through a read-only role, `grafana_readonly` | recorded in build log, 2026-08-20 | `k8s/postgres/grafana-readonly-role.sql`, `docs/WAVE2_BUILD_LOG.md` |
+| The Keycloak pod ran under its own `ServiceAccount` with `get`, `list` and `watch` on pods | recorded in build log, 2026-08-21 | `k8s/keycloak/rbac.yaml`, `docs/WAVE2_BUILD_LOG.md` |
 | Three event-type breakdown panels were added to the Grafana dashboard | recorded in build log, 2026-08-21 | `k8s/grafana/dashboard.json`, `docs/WAVE2_BUILD_LOG.md` |
-| A deliberately crash-looping test pod produced an alert that reached SNS: rule `pending`, then `firing` at 19:25:07Z, routed by Alertmanager to `sns-infra-alerts`, CloudWatch SNS metrics showing 1 published, 1 delivered, 0 failed; the log states email delivery from the SNS metric alone and records no receipt in a mailbox; the test pod ran in the `grc-p1` namespace and the log attributes the rule that fired to the Prometheus of the `grc-p1` namespace | recorded in build log, 2026-08-20 | `docs/WAVE2_BUILD_LOG.md` |
+| A deliberately crash-looping test pod produced an alert that reached SNS: rule `pending`, then `firing` at 19:25:07Z, routed by Alertmanager to `sns-infra-alerts`, with CloudWatch SNS metrics showing 1 published, 1 delivered, 0 failed. The log states email delivery from the SNS metric alone and records no receipt in a mailbox. The test pod ran in the `grc-p1` namespace, and the log attributes the rule that fired to the Prometheus of the `grc-p1` namespace | recorded in build log, 2026-08-20 | `docs/WAVE2_BUILD_LOG.md` |
 | This repository's `PodCrashLooping` rule, limited to the `keycloak` namespace, fires on a crash-looping pod in that namespace (the firing recorded in the row above was in the `grc-p1` namespace) | not verified | `k8s/prometheus/rules-configmap.yaml`, `docs/WAVE2_BUILD_LOG.md` |
 | Jenkins build 16 passed the Lint, Test, Build and Deploy stages in the non-root container, with a kubeconfig scoped to a `ServiceAccount` | recorded in build log, 2026-08-21 | `jenkins/run.sh`, `docs/WAVE2_BUILD_LOG.md` |
-| Requests through the Traefik ingress path to Keycloak return `500`; see the Traefik row in Known Limitations | recorded in build log, 2026-08-20 | `k8s/README.md`, `docs/WAVE2_BUILD_LOG.md` |
+| Requests through the Traefik ingress path to Keycloak returned `500`; see the Traefik row in Known Limitations | recorded in build log, 2026-08-20 | `k8s/README.md`, `docs/WAVE2_BUILD_LOG.md` |
 | The cluster matches these manifests today | not verified | n/a |
 
 ---
@@ -399,8 +399,8 @@ keycloak-iam-lab/
 ├── config/
 │   └── fintech-lab-export.json # Realm settings export — no users, clients or roles; rewritten by kc_provision.py
 ├── certs/
-│   ├── ca.crt                  # Self-signed CA certificate (committed — public cert only)
-│   ├── keycloak.crt            # Server TLS certificate (committed — public cert only)
+│   ├── ca.crt                  # Self-signed CA certificate (committed; public cert only)
+│   ├── keycloak.crt            # Server TLS certificate (committed; public cert only)
 │   └── san.ext                 # OpenSSL SAN extension file used to generate keycloak.crt
 ├── data/
 │   ├── pgdata/                 # PostgreSQL volume (gitignored)
@@ -436,7 +436,7 @@ keycloak-iam-lab/
 - `.env` — runtime credentials excluded; use `.env.example` as template
 - `data/pgdata/` — live PostgreSQL volume excluded; contains credential and event data
 - `data/reports/` — audit CSV artifacts excluded; may contain identity data
-- Keycloak `start` mode (not `start-dev`) — production hardening enforced at container level
+- Keycloak runs in `start` mode, not `start-dev`
 - The `kc-postgres` and `keycloak` containers in the Quick Start run without `--privileged`
 
 ---
