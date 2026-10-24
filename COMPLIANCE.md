@@ -19,11 +19,11 @@
 | 8.3.4 | Account lockout after failed attempts | Brute-force protection: 5 failures → lockout configured for 30 minutes (`failureFactor` 5; `waitIncrementSeconds` and `maxFailureWaitSeconds` 1800). Per Keycloak's documented brute-force logic, failures less than `quickLoginCheckMilliSeconds` (1000 ms) apart before the fifth failure can lock the account for `minimumQuickLoginWaitSeconds` (60 s); that path was not tested live |
 | 8.4.2 | MFA for all access into the CDE | `CONFIGURE_TOTP` required action at user creation and OTP step required in the browser flow; TOTP policy SHA1, 6 digits, 30s. Not applied to the master-realm admin used by the scripts or to direct access grants |
 | 10.2.1 | Audit log — login events | `kc_audit.py` captures LOGIN, LOGIN_ERROR, LOGOUT events |
-| 10.2.4 | Audit log — invalid access attempts | SQL Query 1: login failures last 24h |
+| 10.2.1.4 | Audit log — invalid access attempts | SQL Query 1: login failures last 24h |
 | 10.2.1.5 | Audit log: changes to identification and authentication credentials (account creation, privilege elevation) | SQL Query 3: provisioning log, admin events CSV |
 | 10.5.1 | Audit log retention: 12 months, 3 months immediately available | Gap: Keycloak `eventsExpiration` and `adminEventsExpiration` are 604800 seconds (7 days). `kc_db_ingest.py` copies events into `iam_audit` in batch (first 500 login events and first 200 admin events per run); the repo has no archival or retention job |
 | 10.3 | Protection of audit logs | `chmod 600` on `logs/hardening.log` (`harden_keycloak.sh:66`); access to `iam_audit` depends on PostgreSQL credentials (no GRANT statements in `sql/kc_audit_schema.sql`); no tamper-evidence mechanism (see THREAT_MODEL.md) |
-| 4.2.1 | Strong cryptography for data in transit | Keycloak HTTPS on port 8443; self-signed CA; HTTP disabled |
+| 4.2.1 | Strong cryptography for PAN over open, public networks (analogue only: the lab holds no PAN) | Keycloak HTTPS on port 8443 with a self-signed CA, not a publicly trusted CA; `KC_HTTP_ENABLED=false` for the main listener |
 | 1.3.1 | Restrict inbound traffic | Per the README run commands, 8443, 9000 and 5432 are published on `127.0.0.1` only. `harden_keycloak.sh` enables firewalld, removes the `http` service and adds 8443/tcp; it leaves other firewall rules untouched, and the host firewall reflects other lab projects |
 
 ---
