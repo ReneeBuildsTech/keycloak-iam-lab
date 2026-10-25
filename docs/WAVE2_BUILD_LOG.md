@@ -1023,7 +1023,7 @@ component, etc.) turned up an inconvenient fact along the way:
 `jenkins/run.sh` mounts `/home/$USER/jenkins-kubeconfig/config` into
 the container, and that file is byte-for-byte `/etc/rancher/k3s/k3s.yaml`
 — the cluster-admin kubeconfig — differing only in the server IP
-(`127.0.0.1` vs `192.168.1.178`). Jenkins already had unrestricted
+(`127.0.0.1` vs `192.0.2.10`). Jenkins already had unrestricted
 `kubectl` cluster-admin over this node, which trivially allows spawning
 a privileged pod with a hostPath mount of `/` and running as root —
 full node root, reachable today regardless of what the containerd
@@ -1087,7 +1087,7 @@ non-expiring Secret-backed token), requested and granted the full
 1-year duration (`exp - iat = 31536000s` exactly, not capped by this
 k3s build). Built into a new kubeconfig,
 `/home/$USER/jenkins-kubeconfig/config-scoped` (server
-`192.168.1.178:6443`, same cluster CA as before, `namespace: grc-p1`
+`192.0.2.10:6443`, same cluster CA as before, `namespace: grc-p1`
 in the context). **This token expires 2027-08-21 — needs rotation
 before then**, same operational pattern as this project's existing
 Postgres password rotation (§12.7). The old cluster-admin file
@@ -1629,7 +1629,7 @@ reconcile.
 6. Namespace-wide default-deny (`keycloak` and `grc-p1`) was explicitly
    deferred this session as a scope decision, not an oversight — it
    needs every legitimate egress path enumerated first: DNS, the
-   external Podman-Keycloak host (192.168.1.178), AWS Bedrock/SNS
+   external Podman-Keycloak host (192.0.2.10), AWS Bedrock/SNS
    egress from `grc-p1`, and in-namespace scrape/service traffic for
    Prometheus, Grafana, cert-db, and pushgateway on both sides. Real
    Wave 3 candidate, not a quick follow-up.
