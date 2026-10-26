@@ -211,6 +211,7 @@ I'd rather list what isn't proven than let the configuration read as complete. T
 | Ingestion re-runs | `kc_db_ingest.py` reads the first 500 events and first 200 admin events the API returns, with no cursor, and inserts them again on each run; no unique constraint exists, so `ON CONFLICT DO NOTHING` never fires | Idempotent ingestion keyed on a unique event identifier with incremental time windows |
 | Ingestion field mapping | `provisioning_log.target_username` is the last segment of the admin event resource path (a user ID, `realm` or an action name such as `reset-password`), so query 6 lists those values as users; `target_role` holds the Keycloak resource type (so query 5 cannot match role names), `access_events.pci_scope` is always true and `LOGOUT` events are stored with outcome `FAILURE` | Field mapping reviewed against each SQL query |
 | Running lab differs from the Quick Start | In a scratch run, the Quick Start commands published `8443`, `9000` and `5432` on `127.0.0.1`. My running lab is started by systemd user units with a different run command and binds all three ports to the wildcard address; `firewalld` does not list `5432` or `9000`, and a check from another machine on the LAN reached `8443` and not `5432` or `9000`. | One run command for the documented and the running lab; ports published on loopback behind a reverse proxy |
+| Key file mode under rootless Podman | Step 3 creates `certs/keycloak.key` at mode 600, which Keycloak, running as a different uid in the rootless mapping, cannot read (exit 1 with `AccessDeniedException` on `/opt/keycloak/conf/keycloak.key`). The Quick Start therefore runs `chmod 644` on the key, which leaves it world-readable on the host; I did not test `--userns=keep-id`. | Key readable only by the Keycloak process, for example through a secrets mount |
 | Pod security settings in `k8s/` | Only the `grafana` `Deployment` sets a `securityContext` (`fsGroup: 472`); no manifest in `k8s/` sets `runAsNonRoot`, `readOnlyRootFilesystem` or `allowPrivilegeEscalation` | `securityContext` with `runAsNonRoot`, `readOnlyRootFilesystem` and `allowPrivilegeEscalation: false` on each workload |
 | Kubernetes image pinning | The 7 images in `k8s/` carry version tags (for example `quay.io/keycloak/keycloak:26.2.4`) and none is pinned by digest | Image digests |
 | Static AWS credentials for Alertmanager | `k8s/secrets.env.example` names `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` for the SNS receiver, held in a Kubernetes `Secret`; its comments give the reason as no OIDC federation on the single-node, non-EKS cluster | Short-lived credentials from workload identity where the cluster supports it |
@@ -267,6 +268,8 @@ openssl x509 -req -days 365 -in keycloak.csr \
   -out keycloak.crt -extfile san.ext -extensions SAN
 cd ..
 mkdir -p data/pgdata
+# Keycloak runs as a different uid in the rootless mapping and cannot read a mode 600 key (see Known Limitations)
+chmod 644 certs/keycloak.key
 
 # 4. Start stack
 podman network create keycloak-net
@@ -304,21 +307,25 @@ pip3 install -r requirements.txt
 # 7. Provision roles, clients and users
 python3 scripts/kc_provision.py
 
-# 8. Create the iam_audit schema (run once, in a database with no iam_audit schema)
+# 8. Create the iam_audit schema (run once, in a database with no iam_audit schema; prompts for the database password)
 psql -h 127.0.0.1 -U ${PG_USER} -d ${PG_DB} -f sql/kc_audit_schema.sql
 ```
 
-No script creates the realm (see Known Limitations). On RHEL 10, Firefox resolved `localhost` to `::1` first while the containers publish IPv4 only. Open the admin console at `https://127.0.0.1:8443`. Running the schema file a second time fails because the schema already exists.
+No script creates the realm (see Known Limitations). On RHEL 10, Firefox resolved `localhost` to `::1` first while the containers publish IPv4 only (not re-checked). Open the admin console at `https://127.0.0.1:8443`, which redirects to `https://localhost:8443/admin/`. From a browser on another machine, step 6 needs an SSH tunnel with local port 8443 because of that redirect, and the browser shows the unknown-issuer warning described in the Self-signed TLS row of Known Limitations. Creating the realm needs only its name. Running the schema file a second time fails because the schema already exists.
+
+`psql` in step 8 and in Verification prompts for the database password. It reads `PGPASSWORD`, and the values in `.env` are not exported to the shell. Both passwords are fixed at the first start of each container: PostgreSQL sets the `PG_USER` password once, and the Keycloak bootstrap admin password (`KC_ADMIN_PASSWORD`) applies only when the master realm is first created. Editing `.env` afterwards makes `psql` fail authentication and the Python scripts receive 401.
+
+Step 3 overwrites the committed `certs/ca.crt` and `certs/keycloak.crt`, and step 7 rewrites `config/fintech-lab-export.json`, so the work tree shows all three as modified after the Quick Start.
 
 ---
 
 ## Verification
 
 ```bash
-# Verify Keycloak health
+# Verify Keycloak health (HTTPS only under the Quick Start commands; plain HTTP gets no reply)
 curl -sk https://localhost:9000/health | python3 -m json.tool
 
-# Verify fintech-lab realm is live
+# Verify fintech-lab realm is live (prints the issuer, https://localhost:8443/realms/fintech-lab)
 curl -sk https://localhost:8443/realms/fintech-lab/.well-known/openid-configuration \
   | python3 -c "import sys,json; print(json.load(sys.stdin)['issuer'])"
 
@@ -337,7 +344,10 @@ ls -la data/reports/
 # Ingest events to PostgreSQL
 python3 scripts/kc_db_ingest.py
 
-# Run compliance SQL queries
+# Load PG_USER and PG_DB for the psql line below (not needed if the shell from step 4 is still open)
+source .env
+
+# Run compliance SQL queries (prompts for the database password)
 psql -h 127.0.0.1 -U ${PG_USER} -d ${PG_DB} -f sql/kc_audit_queries.sql
 
 # Apply hardening and log checks (uses sudo; changes firewalld and sysctl settings)
