@@ -11,12 +11,18 @@ realm are untouched — this is a parallel, throwaway environment.
 k8s/
 ├── 00-namespace.yaml              # `keycloak` namespace — hosts everything below
 ├── secrets.env.example            # template — copy to secrets.env (gitignored), same pattern as .env
-├── postgres/statefulset.yaml      # Postgres 16, hand-rolled StatefulSet (see file header for tradeoff)
+├── postgres/
+│   ├── statefulset.yaml           # Postgres 16, hand-rolled StatefulSet (see file header for tradeoff)
+│   └── grafana-readonly-role.sql  # scoped read-only role for Grafana's SQL datasource
 ├── keycloak/
 │   ├── keycloak-cr.yaml           # Keycloak Operator custom resource
+│   ├── network-policy.yaml        # Wave 2: Keycloak NetworkPolicy
+│   ├── rbac.yaml                  # Wave 2: dedicated ServiceAccount + RBAC for the Keycloak pod
 │   └── toolbox-pod.yaml           # scratch pod for running scripts/*.py in-cluster
-├── prometheus/                    # static scrape of Keycloak's /metrics
-└── grafana/                       # dashboards + datasources (Prometheus + Postgres)
+├── prometheus/                    # static scrape of Keycloak's /metrics, plus alert rules
+├── grafana/                       # dashboards + datasources (Prometheus + Postgres)
+├── kube-state-metrics/            # Wave 2: shared cluster-wide metrics
+└── alertmanager/                  # Wave 2: alert routing to SNS
 ```
 
 ## Reproducing this from scratch
@@ -155,13 +161,13 @@ Grafana).
   one-off inline snippet against the toolbox pod, documented above, but
   not folded into `kc_provision.py`. Worth adding if new realms get
   created regularly.
-- There's no SQL migration file for the `iam_audit` schema anywhere in
-  the repo — it exists only in the live Podman Postgres, created by hand
-  at some point. The rehearsal Postgres does NOT have this schema, which
-  is why the Grafana panels above read Keycloak's own tables instead of
+- When this build was done, there was no SQL file for the `iam_audit`
+  schema in the repo; it existed only in the live Podman Postgres. The
+  structure-only `sql/kc_audit_schema.sql` was added afterwards (2026-10-22).
+  At that point the rehearsal Postgres did not have this schema, which is
+  why the Grafana panels above read Keycloak's own tables instead of
   `iam_audit`. If `iam_audit` is meant to carry over to the K8s
-  deployment, it needs a real migration file — currently there's nothing
-  to apply.
+  deployment, apply that file.
 - **Found 2026-08-18, still open as of 2026-08-20:** Traefik's backend
   connection to Keycloak fails TLS verification —
   `tls: failed to verify certificate: x509: certificate is valid for

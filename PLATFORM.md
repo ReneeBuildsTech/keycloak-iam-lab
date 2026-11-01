@@ -18,7 +18,7 @@ The answer is documented here, in working code, mapped to compliance controls, a
 
 ## The Problem This Platform Solves
 
-In financial services, healthcare, and federal environments, identity is the primary attack surface. Stolen credentials drive 80%+ of breaches. Misconfigured access policies are the leading cause of cloud data exposure. Regulators — PCI DSS, HIPAA, SOX, NIST 800-53, FedRAMP — all converge on the same requirement: you must be able to prove who has access, what they're allowed to do, and that you're continuously watching.
+In financial services, healthcare, and federal environments, identity is the primary attack surface. Regulators — PCI DSS, HIPAA, SOX, NIST 800-53, FedRAMP — all converge on the same requirement: you must be able to prove who has access, what they're allowed to do, and that you're continuously watching.
 
 Most organizations have point solutions, a Keycloak instance here, PAM tool there, a compliance spreadsheet somewhere. What they rarely have is a connected system where every layer produces evidence that feeds the next.
 
@@ -32,7 +32,7 @@ ReneeBuilds Identity & Compliance Platform builds that connected system from the
 ┌─────────────────────────────────────────────────────────────────┐
 │              IDENTITY PROVISIONING LAYER                        │
 │                                                                 │
-│  P1 — Keycloak IAM Lab          P2 — PAM Simulation            │
+│  keycloak-iam-lab               pam-sim                        │
 │  (Who gets access and how?)     (How are privileged             │
 │  OIDC · SAML · JML automation   credentials protected?)         │
 │  PostgreSQL audit pipeline      HashiCorp Vault · AppRole       │
@@ -54,7 +54,7 @@ ReneeBuilds Identity & Compliance Platform builds that connected system from the
 ┌─────────────────────┐     ┌──────────────────────────┐
 │  DETECTION LAYER    │     │  POSTURE AUDIT LAYER      │
 │                     │     │                           │
-│  P3 — Okta SIEM     │     │  P4 — IAM Policy Auditor  │
+│  okta-aws-siem      │     │  iam-auditor-ai           │
 │  Runtime identity   │     │  Static policy analysis   │
 │  threat detection   │     │  AI risk narrative (Bedrock│
 │  CloudWatch · SNS   │     │  Async job engine · Flask  │
@@ -66,11 +66,11 @@ ReneeBuilds Identity & Compliance Platform builds that connected system from the
 ┌─────────────────────────────────────────────────────────────────┐
 │                      GRC LAYER                                  │
 │                                                                 │
-│  GRC1 — Access Certification        GRC2 — Compliance Monitor   │
-│  (Who should still have access?)    (Are controls passing?)     │
-│  Consumes P1 PostgreSQL audit       Validates P2 rotation logs  │
-│  AI certification advisor           AI risk narrative generator │
-│  Bedrock · Guardrails · SQLite      Bedrock · Guardrails        │
+│  grc-access-ai                   grc-compliance-monitor         │
+│  (Who should still have access?) (Are controls passing?)        │
+│  Consumes keycloak-iam-lab audit Validates pam-sim rotation logs│
+│  AI certification advisor        AI risk narrative generator    │
+│  Bedrock · Guardrails · SQLite   Bedrock · Guardrails           │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
@@ -78,7 +78,7 @@ ReneeBuilds Identity & Compliance Platform builds that connected system from the
 
 ## The Six Projects
 
-### P1 — Keycloak IAM Lab
+### `keycloak-iam-lab`
 **The identity provider foundation.**
 
 Deploys a production-grade Keycloak 26.2.4 instance on RHEL 10 under Hyper-V with PostgreSQL 16, TLS hardening, OIDC and SAML 2.0 client configuration, and Python-automated Joiner and Leaver workflows (Mover is manual). Generates real audit events — login failures, provisioning records, session snapshots — stored in a PostgreSQL audit schema for batch reporting; shipping them to the shared data lake is deferred.
@@ -89,7 +89,7 @@ Enterprise equivalent: Microsoft Entra ID, Okta, or any OIDC/SAML identity provi
 
 ---
 
-### P2 — PAM Simulation
+### `pam-sim`
 **Privileged credential protection and rotation.**
 
 Simulates a CyberArk-equivalent Privileged Access Management environment using HashiCorp Vault with KV secrets engine, AppRole authentication, Ansible-automated credential rotation, TLS-secured API endpoints, SHA-256 tamper-evident audit logs, and a Flask audit dashboard. Replaces static root tokens and hardcoded credentials with scoped, time-bound machine identities.
@@ -100,7 +100,7 @@ Enterprise equivalent: CyberArk EPV, BeyondTrust Password Safe, or any enterpris
 
 ---
 
-### P3 — Okta SIEM (Planned)
+### `okta-aws-siem` (Planned)
 **Runtime identity threat detection.**
 
 Deploys an AWS-native SIEM pipeline that polls Okta system logs via API, applies threat detection rules — impossible travel, credential stuffing patterns, privilege escalation in motion — and routes alerts through CloudWatch and SNS. Infrastructure provisioned via Terraform. Cursor-based state management ensures no event is dropped across polling cycles. Feeds the platform's shared S3 data lake at `source=okta/`.
@@ -111,10 +111,10 @@ Enterprise equivalent: Splunk ES, Microsoft Sentinel, or Okta's native ThreatIns
 
 ---
 
-### P4 — IAM Policy Auditor (Planned)
+### `iam-auditor-ai` (Planned)
 **Static identity posture analysis.**
 
-Audits AWS IAM policies for least-privilege violations — wildcard actions, missing MFA conditions, stale credentials, privilege escalation paths — before any event fires. Uses an async job engine to decouple scan execution from the browser request path, eliminating timeout failures on large AWS accounts. AI-generated risk narratives via Amazon Bedrock (Claude Haiku 3.5) with Guardrails enforcement. CRITICAL findings publish to the P3 SNS topic for unified alerting. Findings written to `source=iam-auditor/` in the shared S3 data lake.
+Audits AWS IAM policies for least-privilege violations — wildcard actions, missing MFA conditions, stale credentials, privilege escalation paths — before any event fires. Uses an async job engine to decouple scan execution from the browser request path, eliminating timeout failures on large AWS accounts. AI-generated risk narratives via Amazon Bedrock (Claude Haiku 3.5) with Guardrails enforcement. CRITICAL findings publish to the `okta-aws-siem` SNS topic for unified alerting. Findings written to `source=iam-auditor/` in the shared S3 data lake.
 
 Key controls: PCI DSS Req 7.2, 8.2. NIST CSF ID.AM-3, PR.AC-1. NIST 800-53 AC-6, IA-5, AC-2. SOX ITGC — access control evidence.
 
@@ -122,10 +122,10 @@ Enterprise equivalent: AWS IAM Access Analyzer, Wiz, or Prisma Cloud — reprodu
 
 ---
 
-### GRC1 — Access Certification Platform (Planned)
+### `grc-access-ai` (Planned)
 **Periodic access review and certification.**
 
-Automates the quarterly access certification workflow that SOX and PCI DSS auditors require evidence of. Consumes real access records directly from P1's PostgreSQL audit tables — no synthetic data. AI-assisted certification recommendations via Amazon Bedrock with Guardrails, running asynchronously via ThreadPoolExecutor at campaign launch rather than on page load. Immutable advisory state persisted at SQLite write boundary.
+Automates the quarterly access certification workflow that SOX and PCI DSS auditors require evidence of. Consumes real access records directly from `keycloak-iam-lab`'s PostgreSQL audit tables — no synthetic data. AI-assisted certification recommendations via Amazon Bedrock with Guardrails, running asynchronously via ThreadPoolExecutor at campaign launch rather than on page load. Immutable advisory state persisted at SQLite write boundary.
 
 Key controls: PCI DSS Req 7 — access review evidence. SOC 2 CC6.1 SoD certification. NIST 800-53 AC-2 — account review. HIPAA § 164.308(a)(3) — access authorization.
 
@@ -133,10 +133,10 @@ Enterprise equivalent: SailPoint IdentityNow, Saviynt, or any IGA platform runni
 
 ---
 
-### GRC2 — Compliance Monitor (Planned)
+### `grc-compliance-monitor` (Planned)
 **Continuous compliance posture scoring.**
 
-Validates that controls are actually operating — not just documented. Ingests P2 rotation logs and tamper-evidence hashes, P4 IAM audit findings, and cross-project Athena query results to produce a continuous compliance score across PCI DSS, NIST 800-53, SOX, and HIPAA control families. AI-generated risk narratives per finding. XML context isolation tags defend against indirect prompt injection at the model boundary. PRAGMA schema pre-flight verification eliminates race conditions in automated pipeline runs.
+Validates that controls are actually operating — not just documented. Ingests `pam-sim` rotation logs and tamper-evidence hashes, `iam-auditor-ai` IAM audit findings, and cross-project Athena query results to produce a continuous compliance score across PCI DSS, NIST 800-53, SOX, and HIPAA control families. AI-generated risk narratives per finding. XML context isolation tags defend against indirect prompt injection at the model boundary. PRAGMA schema pre-flight verification eliminates race conditions in automated pipeline runs.
 
 Key controls: PCI DSS Req 10.4.1 — daily log review. NIST 800-53 CA-7 — continuous monitoring. SOX ITGC — control operating effectiveness. HIPAA § 164.308(a)(8) — periodic evaluation.
 
@@ -146,7 +146,7 @@ Enterprise equivalent: AWS Audit Manager, ServiceNow GRC, Archer, or any continu
 
 ## Compliance Framework Coverage
 
-| Framework | P1 | P2 | P3 | P4 | GRC1 | GRC2 |
+| Framework | `keycloak-iam-lab` | `pam-sim` | `okta-aws-siem` | `iam-auditor-ai` | `grc-access-ai` | `grc-compliance-monitor` |
 |---|---|---|---|---|---|---|
 | PCI DSS v4.0 | Req 7, 8, 10 | Req 7, 8, 10 | Req 10 | Req 7, 8 | Req 7 | Req 10 |
 | NIST SP 800-53 r5 | AC-2, IA-2, AU-2 | AC-6, IA-5, AU-9 | AU-2, SI-12 | AC-6, AC-2 | AC-2 | CA-7 |
@@ -178,7 +178,7 @@ Enterprise equivalent: AWS Audit Manager, ServiceNow GRC, Archer, or any continu
 
 **Financial Services** — PCI DSS Req 7, 8, and 10 coverage maps directly to card processing environments, ACH/SWIFT credential management, and the access certification requirements of institutions like Capital One, Freddie Mac, and Fannie Mae. The PAM simulation's automated credential rotation provides a working blueprint for payment gateway account management without manual administrator intervention.
 
-**Healthcare** — HIPAA Technical Safeguards coverage across P2 (TLS transport encryption), GRC1 (access authorization), and GRC2 (periodic evaluation) maps to the access control requirements of health systems, payers, and any organization handling PHI under the Security Rule.
+**Healthcare** — HIPAA Technical Safeguards coverage across `pam-sim` (TLS transport encryption), `grc-access-ai` (access authorization), and `grc-compliance-monitor` (periodic evaluation) maps to the access control requirements of health systems, payers, and any organization handling PHI under the Security Rule.
 
 **Federal Contracting / Government Adjacent** — NIST SP 800-53 r5 coverage across all six projects aligns with FedRAMP Moderate baseline requirements. The platform's control documentation format — framework, control ID, implementation evidence — mirrors the System Security Plan (SSP) artifacts required by Deloitte Federal, Booz Allen, SAIC, Leidos, and Accenture Federal for their IAM and GRC practice areas.
 
@@ -203,12 +203,12 @@ The goal is not a lab that demonstrates familiarity with tools. It is a platform
 
 | Project | Repository | Status |
 |---|---|---|
-| P1 — Keycloak IAM Lab | [github.com/ReneeBuildsTech/keycloak-iam-lab](https://github.com/ReneeBuildsTech) | Complete |
-| P2 — PAM Simulation | [github.com/ReneeBuildsTech/pam-sim](https://github.com/ReneeBuildsTech) | Complete |
-| P3 — Okta SIEM | github.com/ReneeBuildsTech/okta-siem | In Progress |
-| P4 — IAM Policy Auditor | github.com/ReneeBuildsTech/iam-policy-auditor | In Progress |
-| GRC1 — Access Certification | github.com/ReneeBuildsTech/access-cert-platform | Planned |
-| GRC2 — Compliance Monitor | github.com/ReneeBuildsTech/compliance-monitor | Planned |
+| `keycloak-iam-lab` | [github.com/ReneeBuildsTech/keycloak-iam-lab](https://github.com/ReneeBuildsTech/keycloak-iam-lab) | Complete |
+| `pam-sim` | [github.com/ReneeBuildsTech/pam-sim](https://github.com/ReneeBuildsTech/pam-sim) | Complete |
+| `okta-aws-siem` | github.com/ReneeBuildsTech/okta-aws-siem | In Progress |
+| `iam-auditor-ai` | github.com/ReneeBuildsTech/iam-auditor-ai | In Progress |
+| `grc-access-ai` | github.com/ReneeBuildsTech/grc-access-ai | Planned |
+| `grc-compliance-monitor` | github.com/ReneeBuildsTech/grc-compliance-monitor | Planned |
 
 ---
 
