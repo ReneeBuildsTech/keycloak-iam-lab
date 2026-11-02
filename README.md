@@ -21,6 +21,12 @@ Keycloak 26 runs in a Podman container on RHEL 10 with TLS enforced and PostgreS
 
 ---
 
+## Verification Standard
+
+Every change in this repo is held to the same rule: a config that "looks right" isn't verified until it's been proven against a real denial attempt, a real restart, or the exact conditions that broke a prior version of it. RBAC grants and NetworkPolicies get negative-tested, not just applied — the write attempt, the out-of-scope query, and the wrong namespace are actually run and shown to fail, not assumed to fail from the policy text. Version pins get checked against the running image's own content digest, not the version string. When a fix's own first attempt turns out wrong, that's documented as a correction in the build log, not quietly overwritten. Full methodology and the real examples behind it: [ADR-0004](docs/adr/0004-verification-methodology.md).
+
+---
+
 ## Threat Model
 
 **Adversary:** An external attacker conducting credential-based attacks against the identity perimeter, or an insider exploiting stale accounts and excessive role assignments that accumulate over time without automated JML enforcement.
