@@ -448,6 +448,15 @@ keycloak-iam-lab/
 
 ---
 
+## Architecture Decision Records
+
+| ADR | Decision |
+|---|---|
+| [0001](docs/adr/0001-podman-over-docker.md) | Podman over Docker |
+| [0002](docs/adr/0002-postgresql-over-embedded-h2.md) | PostgreSQL over the embedded H2 database |
+| [0003](docs/adr/0003-dual-oidc-saml-support.md) | Dual OIDC and SAML support |
+| [0004](docs/adr/0004-verification-methodology.md) | Verification methodology |
+
 ## Security Notes
 
 - `keycloak.key` and `ca.key` — TLS private keys excluded via `.gitignore`; never commit
