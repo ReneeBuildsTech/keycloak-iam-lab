@@ -112,7 +112,7 @@ podman logs jenkins → "Loaded all jobs" / "Jenkins is fully up and
     credential store fine as the new non-root user.
 ```
 
-## 6. GRC P1 pipeline end-to-end run
+## 6. grc-access-ai pipeline end-to-end run
 
 Triggered for real via the Jenkins REST API (`POST /job/grc-access-ai/build`
 with an admin API token supplied out-of-band, never written to disk or
@@ -806,7 +806,7 @@ Checked rather than assumed:
 - **Existing topic**: `arn:aws:sns:us-east-1:<account-id>:okta-siem-alerts`
   — turned out to be a pre-existing, shared, cross-project topic (name
   indicates it originated from a separate Okta/SIEM project), not
-  created fresh for GRC P1. One confirmed email subscription
+  created fresh for grc-access-ai. One confirmed email subscription
   (`[redacted]`), default AWS-managed resource policy
   (same-account principals). Confirmed via `aws sts get-caller-identity`
   (account `<account-id>`) and `aws sns get-topic-attributes`/
@@ -814,7 +814,7 @@ Checked rather than assumed:
   IAM enumeration (`iam:ListUsers`) was blocked by the environment's
   safety classifier, and wasn't needed anyway since the *pattern*
   (mechanism), not the exact policy JSON, was what needed replicating.
-- **Message pattern**: `sns.publish(TopicArn=..., Subject='[GRC P1] ...',
+- **Message pattern**: `sns.publish(TopicArn=..., Subject='[grc-access-ai] ...',
   Message='...')` — simple Subject/Message publish, bracketed
   project-tag prefix. Mirrored in Alertmanager's own `sns_configs`
   Subject template below.
@@ -881,7 +881,7 @@ updated with the placeholder pattern for reproducibility.
 - **`k8s/prometheus/rules-configmap.yaml`**: `PodCrashLooping`
   (`kube_pod_container_status_waiting_reason{reason="CrashLoopBackOff"}
   == 1` for 2m). grc-access-ai's equivalent file adds `JobFailed` and
-  `BedrockErrorSpike` (GRC-P1-specific, see that repo's build log).
+  `BedrockErrorSpike` (grc-access-ai-specific, see that repo's build log).
 - **`k8s/prometheus/configmap.yaml`**: added `rule_files`, `alerting.
   alertmanagers` (pointed at the shared instance), and a new
   `kube-state-metrics` scrape job with `metric_relabel_configs` keeping
