@@ -472,9 +472,9 @@ keycloak-iam-lab/
 
 | Project | Repo | Relationship |
 |---|---|---|
-| PAM Simulation | ReneeBuildsTech/pam-sim | Downstream — this lab establishes the identity layer; `pam-sim` adds privileged credential vaulting |
-| Access Certification | ReneeBuildsTech/grc-access-ai | Downstream — `fintech-lab` realm users provisioned here are the identities certified in `grc-access-ai` |
-| MIG (multicloud-identity-governance) | ReneeBuildsTech/multicloud-identity-governance | Successor — Entra ID tenant work is deferred (ADR-006 in that repository) |
+| PAM Simulation | [ReneeBuildsTech/pam-sim](https://github.com/ReneeBuildsTech/pam-sim) | Downstream — this lab establishes the identity layer; `pam-sim` adds privileged credential vaulting |
+| Access Certification | [ReneeBuildsTech/grc-access-ai](https://github.com/ReneeBuildsTech/grc-access-ai) | Downstream — `fintech-lab` realm users provisioned here are the identities certified in `grc-access-ai` |
+| MIG (multicloud-identity-governance) | [ReneeBuildsTech/multicloud-identity-governance](https://github.com/ReneeBuildsTech/multicloud-identity-governance) | Successor — Entra ID tenant work is deferred (ADR-006 in that repository) |
 
 - **Author:** [ReneeBuilds.com](https://reneebuilds.com)
 - **License:** [MIT](LICENSE.md)
